@@ -140,6 +140,54 @@ describe('Hudson API (e2e)', () => {
       expect(await ctx.prisma.result.count()).toBe(1);
     });
 
+    it('stores detailed metrics and defaults them for older clients', async () => {
+      const user = await ctx.user();
+      const detailed = (
+        await ctx
+          .http()
+          .post('/api/result')
+          .set(bearer(user.token))
+          .send(
+            practiceResult({
+              consistency: 81.5,
+              burst: 140,
+              charStats: {
+                correct: 120,
+                incorrect: 2,
+                corrected: 3,
+                keystrokes: 125,
+              },
+              wpmSeries: [40, 52, 60],
+              rawSeries: [44, 60, 66],
+              errorSeries: [0, 1, 0],
+            }),
+          )
+          .expect(201)
+      ).body.data;
+      expect(detailed).toMatchObject({
+        consistency: 81.5,
+        burst: 140,
+        charStats: { correct: 120, corrected: 3 },
+        errorSeries: [0, 1, 0],
+      });
+
+      const legacy: Record<string, unknown> = practiceResult();
+      delete legacy.keyDuration;
+      const plain = (
+        await ctx
+          .http()
+          .post('/api/result')
+          .set(bearer(user.token))
+          .send(legacy)
+          .expect(201)
+      ).body.data;
+      expect(plain).toMatchObject({
+        consistency: 0,
+        wpmSeries: [],
+        charStats: null,
+      });
+    });
+
     it('rejects invalid and implausible results', async () => {
       const user = await ctx.user();
       for (const bad of [
@@ -149,6 +197,10 @@ describe('Hudson API (e2e)', () => {
         { testLanguage: 'klingon' },
         { duration: 0 },
         { userId: 'someone-else' },
+        { consistency: 120 },
+        { errorSeries: [1, -1] },
+        { wpmSeries: Array(601).fill(1) },
+        { charStats: { correct: 1 } },
       ]) {
         await ctx
           .http()

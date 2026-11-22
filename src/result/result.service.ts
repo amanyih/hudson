@@ -45,7 +45,14 @@ export class ResultService {
         }
       }
 
-      const result = await tx.result.create({ data: { ...dto, userId } });
+      const { charStats, ...fields } = dto;
+      const result = await tx.result.create({
+        data: {
+          ...fields,
+          charStats: charStats ? { ...charStats } : undefined,
+          userId,
+        },
+      });
       const newBadges = await this.progress.refreshWithin(tx, userId);
       return { ...result, newBadges };
     });

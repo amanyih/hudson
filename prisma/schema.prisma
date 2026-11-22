@@ -63,6 +63,16 @@ model Result {
   keySpacing      Float[]
   keyDuration     Float[]
   duration        Float
+  /// 0–100, steadiness of per-second speed.
+  consistency     Float    @default(0)
+  /// Fastest single word, WPM.
+  burst           Float    @default(0)
+  /// { correct, incorrect, corrected, keystrokes }
+  charStats       Json?
+  /// One value per second of the test.
+  wpmSeries       Float[]  @default([])
+  rawSeries       Float[]  @default([])
+  errorSeries     Int[]    @default([])
   attemptId       String?  @unique
   userId          String
   createdAt       DateTime @default(now())

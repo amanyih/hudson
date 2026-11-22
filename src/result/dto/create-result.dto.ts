@@ -10,8 +10,32 @@ import {
   IsString,
   IsOptional,
   IsUUID,
+  IsInt,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 import { LANGUAGES, MODE, SUBMODE } from '../../shared/types/types.config';
+
+/** One point per second; tests are at most 10 minutes. */
+const MAX_SECONDS = 600;
+
+export class CharStatsDto {
+  @IsInt()
+  @Min(0)
+  correct: number;
+
+  @IsInt()
+  @Min(0)
+  incorrect: number;
+
+  @IsInt()
+  @Min(0)
+  corrected: number;
+
+  @IsInt()
+  @Min(0)
+  keystrokes: number;
+}
 
 export class CreateResultDto {
   @IsOptional()
@@ -59,14 +83,52 @@ export class CreateResultDto {
   @IsNumber({}, { each: true })
   keySpacing: number[];
 
+  @IsOptional()
   @IsArray()
   @ArrayMaxSize(5000)
   @IsNumber({}, { each: true })
-  keyDuration: number[];
+  keyDuration: number[] = [];
 
   /** Milliseconds; at most 10 minutes. */
   @IsNumber()
   @Min(1)
   @Max(10 * 60 * 1000)
   duration: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  consistency: number = 0;
+
+  /** Fastest single word; short words can legitimately spike. */
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(1000)
+  burst: number = 0;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => CharStatsDto)
+  charStats?: CharStatsDto;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_SECONDS)
+  @IsNumber({}, { each: true })
+  wpmSeries: number[] = [];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_SECONDS)
+  @IsNumber({}, { each: true })
+  rawSeries: number[] = [];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_SECONDS)
+  @IsInt({ each: true })
+  @Min(0, { each: true })
+  errorSeries: number[] = [];
 }
