@@ -1,12 +1,35 @@
 import { Transform } from 'class-transformer';
 import {
+  isURL,
   IsOptional,
   IsString,
-  IsUrl,
   Length,
   MaxLength,
-  ValidateIf,
+  registerDecorator,
 } from 'class-validator';
+
+/** Built-in gradient avatars the web app knows how to draw. */
+export const AVATAR_PRESET = /^preset:[a-z]{2,16}$/;
+
+/** '' (none), a built-in preset, or an https image URL. */
+function IsAvatar() {
+  return (object: object, propertyName: string) =>
+    registerDecorator({
+      name: 'isAvatar',
+      target: object.constructor,
+      propertyName,
+      options: {
+        message: 'avatar must be an https image URL or a built-in avatar',
+      },
+      validator: {
+        validate: (value: unknown) =>
+          value === '' ||
+          (typeof value === 'string' &&
+            (AVATAR_PRESET.test(value) ||
+              isURL(value, { protocols: ['https'], require_protocol: true }))),
+      },
+    });
+}
 
 const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
@@ -21,8 +44,7 @@ export class UpdateUserDataDto {
 
   @IsOptional()
   @Transform(trim)
-  @ValidateIf((_, value) => value !== '')
-  @IsUrl({ protocols: ['https'], require_protocol: true })
+  @IsAvatar()
   @MaxLength(500)
   avatar?: string;
 

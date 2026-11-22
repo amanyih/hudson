@@ -387,6 +387,22 @@ describe('Hudson API (e2e)', () => {
         .set(bearer(user.token))
         .send({ avatar: 'javascript:alert(1)' })
         .expect(400);
+      for (const avatar of ['preset:ember', 'https://example.com/a.png', '']) {
+        await ctx
+          .http()
+          .patch('/api/user-data/me')
+          .set(bearer(user.token))
+          .send({ avatar })
+          .expect(200);
+      }
+      for (const avatar of ['preset:Bad!', 'http://example.com/a.png']) {
+        await ctx
+          .http()
+          .patch('/api/user-data/me')
+          .set(bearer(user.token))
+          .send({ avatar })
+          .expect(400);
+      }
 
       await ctx
         .http()
