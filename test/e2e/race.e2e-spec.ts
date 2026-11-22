@@ -242,7 +242,12 @@ describe('Races (e2e)', () => {
     expect(await titles(host)).toContain('You won "Piston Cup"!');
     expect(await titles(guest)).toContain('You finished 2nd of 2');
 
-    // Rematch: one new lobby, however many racers ask for it.
+    // Rematch: only the host starts it; asking twice gives the same lobby.
+    await ctx
+      .http()
+      .post(`/api/race/${race.id}/rematch`)
+      .set(bearer(guest.token))
+      .expect(403);
     const rematchState = waitFor<State>(
       hostSocket,
       'race:state',
@@ -252,15 +257,17 @@ describe('Races (e2e)', () => {
       await ctx
         .http()
         .post(`/api/race/${race.id}/rematch`)
-        .set(bearer(guest.token))
+        .set(bearer(host.token))
         .expect(201)
     ).body.data;
     expect(first).toMatchObject({
       name: 'Piston Cup (rematch)',
       status: 'WAITING',
       subMode: 25,
-      invitedUsers: [hostId],
+      winRule: 'SCORE',
     });
+    expect(first.invitedUsers).toHaveLength(1);
+    expect(first.invitedUsers).not.toContain(hostId);
     expect((await rematchState).rematchId).toBe(first.id);
     const second = (
       await ctx
@@ -270,7 +277,7 @@ describe('Races (e2e)', () => {
         .expect(201)
     ).body.data;
     expect(second.id).toBe(first.id);
-    expect(await titles(host)).toContain('Race invitation');
+    expect(await titles(guest)).toContain('Race invitation');
   });
 
   it('creates a race from defaults and lets the host tune the lobby', async () => {
@@ -610,5 +617,80 @@ describe('Races (e2e)', () => {
         position: -1,
       }),
     ).toMatchObject({ ok: false });
+  });
+
+  it('applies templates, marks hand-tuned races custom, and filters the list', async () => {
+    const host = await ctx.user({ name: 'Templater' });
+    const other = await ctx.user({ name: 'Other' });
+    const create = (body: Record<string, unknown>, user = host) =>
+      ctx
+        .http()
+        .post('/api/race')
+        .set(bearer(user.token))
+        .send(body)
+        .expect(201);
+
+    const photo = (
+      await create({ name: 'Finish Line', template: 'photo-finish' })
+    ).body.data;
+    expect(photo).toMatchObject({
+      subMode: 30,
+      winRule: 'FIRST_PAST_POST',
+      minAccuracy: 95,
+      template: 'photo-finish',
+    });
+
+    const patch = (body: Record<string, unknown>) =>
+      ctx
+        .http()
+        .patch(`/api/race/${photo.id}`)
+        .set(bearer(host.token))
+        .send(body)
+        .expect(200);
+    // Switching template sets everything it covers.
+    const precise = (await patch({ template: 'precision' })).body.data;
+    expect(precise).toMatchObject({
+      subMode: 50,
+      hasPunctuation: true,
+      winRule: 'PRECISION',
+      template: 'precision',
+    });
+    // Changing a setting by hand makes it custom.
+    const custom = (await patch({ winRule: 'SPEED' })).body.data;
+    expect(custom).toMatchObject({ winRule: 'SPEED', template: null });
+    await ctx
+      .http()
+      .patch(`/api/race/${photo.id}`)
+      .set(bearer(host.token))
+      .send({ winRule: 'FASTEST' })
+      .expect(400);
+
+    await create(
+      { name: 'Number Night', template: 'number-rush', language: 'spanish' },
+      other,
+    );
+    const list = async (query: string) =>
+      (
+        await ctx.http().get(`/api/race?limit=50&${query}`).expect(200)
+      ).body.data.map((r: { name: string }) => r.name);
+    expect(await list('q=finish')).toEqual(['Finish Line']);
+    expect(await list('q=@other')).toEqual(['Number Night']);
+    expect(await list('template=number-rush')).toEqual(['Number Night']);
+    expect(await list('template=custom')).toContain('Finish Line');
+    expect(await list('language=spanish')).toEqual(['Number Night']);
+    expect(await list('winRule=SPEED')).toEqual(['Finish Line']);
+    expect(await list('status=live')).toEqual([]);
+    expect(await list('minWords=45&maxWords=60')).toEqual(['Finish Line']);
+    const [item] = (await ctx.http().get('/api/race?q=finish')).body.data;
+    expect(item.host).toMatchObject({
+      displayName: 'Templater',
+      races: 0,
+      wins: 0,
+    });
+    expect(item).toHaveProperty('gridWpm', 0);
+
+    const pulse = (await ctx.http().get('/api/race/pulse')).body.data;
+    expect(pulse).toHaveProperty('racesToday');
+    expect(pulse).toHaveProperty('fastestToday');
   });
 });

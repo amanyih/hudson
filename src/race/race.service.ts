@@ -9,17 +9,27 @@ import {
   OnModuleDestroy,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { NotificationType, Prisma, Race, RaceStatus } from '@prisma/client';
+import {
+  NotificationType,
+  Prisma,
+  Race,
+  RaceStatus,
+  WinRule,
+} from '@prisma/client';
 import { EventEmitter } from 'node:events';
 import { NotificationService } from '../notification/notification.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProgressService } from '../progress/progress.service';
 import { Config, RaceConfig } from '../shared/types/config.type';
 import { Language } from '../shared/types/types.config';
-import { PaginationDto } from '../shared/types/pagination.dto';
-import { CreateRaceDto, UpdateRaceDto } from './dto/create-race.dto';
+import {
+  CreateRaceDto,
+  RaceListQueryDto,
+  UpdateRaceDto,
+} from './dto/create-race.dto';
 import { generateRaceName } from './race-name';
-import { compareFinishers, scoreFinish } from './race-scoring';
+import { rankFinishers, scoreFinish, WinRuleId } from './race-scoring';
+import { RACE_TEMPLATES } from './race-templates';
 import { RaceTextService } from './race-text.service';
 
 /** Lobbies nobody started within this long drop out of lists and counts. */
@@ -33,6 +43,12 @@ type Profile = {
   username: string;
   displayName: string;
   avatar: string;
+  /** Practice personal best (wpm). */
+  bestWpm: number;
+  xp: number;
+  /** Races finished and won (all time). */
+  races: number;
+  wins: number;
 };
 
 export type RaceParticipantState = Profile & {
@@ -68,6 +84,9 @@ export type RaceState = {
   hasNumbers: boolean;
   hasPunctuation: boolean;
   isPublic: boolean;
+  winRule: WinRule;
+  minAccuracy: number;
+  template: string | null;
   /** Hidden until the countdown starts so it can't be pre-practised. */
   text: string;
   host: Profile;
@@ -92,8 +111,13 @@ export type RaceListItem = {
   isPublic: boolean;
   hasNumbers: boolean;
   hasPunctuation: boolean;
+  winRule: WinRule;
+  minAccuracy: number;
+  template: string | null;
   host: Profile;
   participantCount: number;
+  /** Average practice best of the racers on the grid (0 if none). */
+  gridWpm: number;
   /** The first few racers, for avatar stacks. */
   racers: Profile[];
   createdAt: Date;
@@ -198,22 +222,29 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
         })
       : [];
     const invitedUsers = invited.map(u => u.id);
+    const template = dto.template ? RACE_TEMPLATES[dto.template] : undefined;
+    const settings = {
+      subMode: template?.subMode ?? dto.subMode,
+      hasNumbers: template?.hasNumbers ?? dto.hasNumbers,
+      hasPunctuation: template?.hasPunctuation ?? dto.hasPunctuation,
+      winRule: (template?.winRule ?? dto.winRule ?? 'SCORE') as WinRule,
+      minAccuracy: template?.minAccuracy ?? dto.minAccuracy ?? 90,
+      template: template ? dto.template : null,
+    };
 
     const race = await this.prisma.$transaction(async tx => {
       const race = await tx.race.create({
         data: {
           name: dto.name || generateRaceName(),
           description: dto.description,
-          subMode: dto.subMode,
+          ...settings,
           language: dto.language,
-          hasNumbers: dto.hasNumbers,
-          hasPunctuation: dto.hasPunctuation,
           isPublic: dto.isPublic,
           text: this.text.generate({
-            words: dto.subMode,
+            words: settings.subMode,
             language: dto.language as Language,
-            punctuation: dto.hasPunctuation,
-            numbers: dto.hasNumbers,
+            punctuation: settings.hasPunctuation,
+            numbers: settings.hasNumbers,
           }),
           startTime: new Date(),
           participants: [userId],
@@ -241,14 +272,43 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
 
   /** Open races the user can see: public ones, ones they host or were invited to. */
   async listOpen(
-    { page, limit }: PaginationDto,
+    q: RaceListQueryDto,
     userId?: string,
   ): Promise<RaceListItem[]> {
+    const { page, limit } = q;
+    const filters: Prisma.RaceWhereInput[] = [];
+    if (q.q) {
+      const term = q.q.replace(/^@/, '');
+      filters.push({
+        OR: [
+          { name: { contains: term, mode: 'insensitive' } },
+          { User: { username: { contains: term, mode: 'insensitive' } } },
+          {
+            User: {
+              UserData: {
+                displayName: { contains: term, mode: 'insensitive' },
+              },
+            },
+          },
+        ],
+      });
+    }
+    if (q.language) filters.push({ language: q.language });
+    if (q.template === 'custom') filters.push({ template: null });
+    else if (q.template) filters.push({ template: q.template });
+    if (q.winRule) filters.push({ winRule: q.winRule });
+    if (q.minWords) filters.push({ subMode: { gte: q.minWords } });
+    if (q.maxWords) filters.push({ subMode: { lte: q.maxWords } });
+    const statuses =
+      q.status === 'open'
+        ? [RaceStatus.WAITING]
+        : q.status === 'live'
+          ? [RaceStatus.COUNTDOWN, RaceStatus.RUNNING]
+          : [RaceStatus.WAITING, RaceStatus.COUNTDOWN, RaceStatus.RUNNING];
     const races = await this.prisma.race.findMany({
       where: {
-        status: {
-          in: [RaceStatus.WAITING, RaceStatus.COUNTDOWN, RaceStatus.RUNNING],
-        },
+        AND: filters,
+        status: { in: statuses },
         NOT: {
           status: RaceStatus.WAITING,
           createdAt: { lt: new Date(Date.now() - STALE_LOBBY_MS) },
@@ -278,7 +338,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
     });
 
     const racers = await this.profiles([
-      ...new Set(races.flatMap(r => r.participants.slice(0, 6))),
+      ...new Set(races.flatMap(r => [r.userId, ...r.participants])),
     ]);
     return races.map(race => ({
       id: race.id,
@@ -290,14 +350,20 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       isPublic: race.isPublic,
       hasNumbers: race.hasNumbers,
       hasPunctuation: race.hasPunctuation,
-      host: {
-        id: race.User.id,
-        username: race.User.username,
-        displayName: race.User.UserData?.displayName || 'Anonymous',
-        avatar: race.User.UserData?.avatar || '',
-      },
+      winRule: race.winRule,
+      minAccuracy: race.minAccuracy,
+      template: race.template,
+      host: racers.get(race.userId),
       participantCount: race.participants.length,
-      racers: race.participants.slice(0, 6).map(id => racers.get(id)),
+      gridWpm: race.participants.length
+        ? Math.round(
+            race.participants.reduce(
+              (sum, id) => sum + (racers.get(id)?.bestWpm ?? 0),
+              0,
+            ) / race.participants.length,
+          )
+        : 0,
+      racers: race.participants.slice(0, 8).map(id => racers.get(id)),
       createdAt: race.createdAt,
     }));
   }
@@ -330,11 +396,38 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
     if (race.userId !== userId) {
       throw new ForbiddenException('Only the host can change the race');
     }
+    // A template sets length, extras and rule together; changing any of
+    // those by hand makes the race "custom".
+    const template = dto.template ? RACE_TEMPLATES[dto.template] : undefined;
+    const changes: Prisma.RaceUpdateManyMutationInput = { ...dto };
+    if (template) {
+      Object.assign(changes, {
+        subMode: template.subMode,
+        hasNumbers: template.hasNumbers,
+        hasPunctuation: template.hasPunctuation,
+        winRule: template.winRule,
+        minAccuracy: template.minAccuracy,
+      });
+    } else if (
+      dto.template === null ||
+      (
+        [
+          'subMode',
+          'hasNumbers',
+          'hasPunctuation',
+          'winRule',
+          'minAccuracy',
+        ] as const
+      ).some(key => dto[key] !== undefined && dto[key] !== race[key])
+    ) {
+      changes.template = null;
+    }
     const next = {
-      subMode: dto.subMode ?? race.subMode,
+      subMode: (changes.subMode as number) ?? race.subMode,
       language: dto.language ?? race.language,
-      hasNumbers: dto.hasNumbers ?? race.hasNumbers,
-      hasPunctuation: dto.hasPunctuation ?? race.hasPunctuation,
+      hasNumbers: (changes.hasNumbers as boolean) ?? race.hasNumbers,
+      hasPunctuation:
+        (changes.hasPunctuation as boolean) ?? race.hasPunctuation,
     };
     const textChanged =
       next.subMode !== race.subMode ||
@@ -345,7 +438,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
     const { count } = await this.prisma.race.updateMany({
       where: { id: raceId, status: RaceStatus.WAITING },
       data: {
-        ...dto,
+        ...changes,
         ...(textChanged && {
           text: this.text.generate({
             words: next.subMode,
@@ -659,18 +752,17 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
 
       const race = await tx.race.findUniqueOrThrow({ where: { id: raceId } });
       participants = race.participants;
-      // The winner is decided by score, not by who crossed first.
-      const finishers = (
-        await tx.raceResult.findMany({
-          where: { raceId, completionTime: { not: null } },
-          orderBy: [{ completionTime: 'asc' }, { id: 'asc' }],
-        })
-      ).sort((a, b) =>
-        compareFinishers(
-          { ...a, completionTime: a.completionTime ?? 0 },
-          { ...b, completionTime: b.completionTime ?? 0 },
-        ),
+      // The winner is decided by the race's rule (see race-scoring.ts).
+      const finishers = await tx.raceResult.findMany({
+        where: { raceId, completionTime: { not: null } },
+        orderBy: [{ completionTime: 'asc' }, { id: 'asc' }],
+      });
+      const ranked = rankFinishers(
+        race.winRule as WinRuleId,
+        finishers.map(r => ({ ...r, completionTime: r.completionTime ?? 0 })),
+        race.minAccuracy,
       );
+      finishers.splice(0, finishers.length, ...ranked);
       const finishedIds = new Set(finishers.map(r => r.userId));
       const textLength = Array.from(race.text).length;
       const elapsed = Math.max(1, Date.now() - race.startTime.getTime());
@@ -749,8 +841,8 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
    */
   async rematch(raceId: string, userId: string): Promise<RaceState> {
     const race = await this.findRace(raceId);
-    if (!race.participants.includes(userId)) {
-      throw new ForbiddenException('Only racers can start a rematch');
+    if (race.userId !== userId) {
+      throw new ForbiddenException('Only the host can start a rematch');
     }
     if (race.status !== RaceStatus.FINISHED) {
       throw new BadRequestException('The race is not over yet');
@@ -768,6 +860,9 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
         hasNumbers: race.hasNumbers,
         hasPunctuation: race.hasPunctuation,
         isPublic: race.isPublic,
+        winRule: race.winRule,
+        minAccuracy: race.minAccuracy,
+        template: race.template ?? undefined,
         invitedUsers: race.participants.filter(id => id !== userId),
       },
       userId,
@@ -822,6 +917,21 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
         },
       }),
     ]);
+    const dayStart = new Date();
+    dayStart.setUTCHours(0, 0, 0, 0);
+    const [racesToday, fastest] = await Promise.all([
+      this.prisma.race.count({
+        where: { status: RaceStatus.FINISHED, startTime: { gte: dayStart } },
+      }),
+      this.prisma.raceResult.findFirst({
+        where: {
+          completionTime: { not: null },
+          race: { startTime: { gte: dayStart } },
+        },
+        orderBy: { wpm: 'desc' },
+        select: { wpm: true, userId: true },
+      }),
+    ]);
     const online = new Set<string>();
     for (const users of this.presence.values()) {
       for (const [id, count] of users) if (count > 0) online.add(id);
@@ -833,6 +943,13 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       open,
       racing,
       racersOnline: online.size,
+      racesToday,
+      fastestToday: fastest
+        ? {
+            wpm: fastest.wpm,
+            racer: (await this.profiles([fastest.userId])).get(fastest.userId),
+          }
+        : null,
       recent: finished
         .filter(r => r.RaceResult.length)
         .map(r => ({
@@ -950,14 +1067,35 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   private async profiles(ids: string[]): Promise<Map<string, Profile>> {
-    const rows = await this.prisma.user.findMany({
-      where: { id: { in: ids } },
-      select: {
-        id: true,
-        username: true,
-        UserData: { select: { displayName: true, avatar: true } },
-      },
-    });
+    const [rows, raced] = await Promise.all([
+      this.prisma.user.findMany({
+        where: { id: { in: ids } },
+        select: {
+          id: true,
+          username: true,
+          UserData: {
+            select: {
+              displayName: true,
+              avatar: true,
+              personalBest: true,
+              xp: true,
+            },
+          },
+        },
+      }),
+      this.prisma.raceResult.groupBy({
+        by: ['userId', 'isWinner'],
+        where: { userId: { in: ids }, completionTime: { not: null } },
+        _count: { _all: true },
+      }),
+    ]);
+    const tally = new Map<string, { races: number; wins: number }>();
+    for (const r of raced) {
+      const t = tally.get(r.userId) ?? { races: 0, wins: 0 };
+      t.races += r._count._all;
+      if (r.isWinner) t.wins += r._count._all;
+      tally.set(r.userId, t);
+    }
     const map = new Map<string, Profile>();
     for (const id of ids) {
       const row = rows.find(r => r.id === id);
@@ -966,6 +1104,10 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
         username: row?.username ?? '',
         displayName: row?.UserData?.displayName || row?.username || 'Anonymous',
         avatar: row?.UserData?.avatar || '',
+        bestWpm: Math.round(row?.UserData?.personalBest ?? 0),
+        xp: row?.UserData?.xp ?? 0,
+        races: tally.get(id)?.races ?? 0,
+        wins: tally.get(id)?.wins ?? 0,
       });
     }
     return map;
@@ -1003,6 +1145,9 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       hasNumbers: race.hasNumbers,
       hasPunctuation: race.hasPunctuation,
       isPublic: race.isPublic,
+      winRule: race.winRule,
+      minAccuracy: race.minAccuracy,
+      template: race.template,
       text: started ? race.text : '',
       host: profiles.get(race.userId),
       invitedUsers: race.invitedUsers,

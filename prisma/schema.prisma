@@ -207,6 +207,12 @@ model Race {
   startedAt      DateTime?
   endsAt         DateTime?
   isFinished     Boolean    @default(false)
+  /// How the winner is decided (see race-scoring.ts).
+  winRule        WinRule    @default(SCORE)
+  /// FIRST_PAST_POST: finishers below this accuracy rank after the others.
+  minAccuracy    Int        @default(90)
+  /// Template the settings came from (null = custom).
+  template       String?
   /// The follow-up race created from this one, if any.
   rematchId      String?
   userId         String
@@ -280,6 +286,13 @@ enum Theme {
   LIGHT
   DARK
   SYSTEM
+}
+
+enum WinRule {
+  SCORE
+  FIRST_PAST_POST
+  PRECISION
+  SPEED
 }
 
 enum RaceStatus {
