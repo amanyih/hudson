@@ -10,6 +10,7 @@ pnpm exec prisma generate
 pnpm run lint
 pnpm run typecheck
 pnpm test --runInBand
+pnpm test:e2e   # needs Postgres; uses the hudson_test database from test/e2e.env
 pnpm run build
 docker build -f Dockerfile -t hudson-local-ci .
 ```
@@ -25,7 +26,9 @@ Create new migrations from development schema changes with `pnpm exec prisma mig
 
 ## Runtime
 
-The container runs `prisma migrate deploy`, seeds badge definitions idempotently, then starts `node dist/main`. Configure `DATABASE_URL`, Better Auth JWT issuer/audience/JWKS settings, CORS origins, and the public port at runtime.
+The container runs `prisma migrate deploy`, seeds badge definitions idempotently, then starts `node dist/main`. Configure `DATABASE_URL`, Better Auth JWT issuer/audience/JWKS settings, CORS origins, and the public port at runtime. Optional `RACE_*` variables tune race timing (see `.env.example`).
+
+Races are coordinated in memory by a single Hudson instance (timers, live progress, presence). Run one instance, or add a shared adapter (e.g. Redis) before scaling out. In-flight races are recovered on restart.
 
 ## Backup and restore
 

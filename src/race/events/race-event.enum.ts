@@ -1,12 +1,14 @@
+/** Socket.IO event names on the `/race` namespace. */
 export enum RaceEvents {
-  CONNECTED = 'race:connected',
-  JOIN_RACE = 'race:join',
-  LEAVE_RACE = 'race:leave',
-  START_COUNTDOWN = 'race:start-countdown',
-  TYPING_PROGRESS = 'race:typing-progress',
-  EXTEND_START_TIME = 'race:extend-start-time',
-  END_RACE = 'race:end',
-  BROADCAST_RESULTS = 'race:broadcast-results',
-  UPDATE_PARTICIPANTS = 'race:update-participants',
-  START_RACE = 'race:start-race',
+  // client → server (acknowledged with { ok, data | error })
+  JOIN = 'race:join',
+  LEAVE = 'race:leave',
+  START = 'race:start',
+  PROGRESS = 'race:progress',
+  FINISH = 'race:finish',
+  MESSAGE = 'race:message',
+
+  // server → room
+  STATE = 'race:state',
+  // PROGRESS and MESSAGE are also broadcast with the same names.
 }

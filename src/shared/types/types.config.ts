@@ -26,3 +26,9 @@ export enum THEME {
   LIGHT = 'LIGHT',
   DARK = 'DARK',
 }
+
+export const LANGUAGES = ['english', 'amharic'] as const;
+export type Language = (typeof LANGUAGES)[number];
+
+export const TIME_SUBMODES = [15, 30, 60, 120] as const;
+export const WORD_SUBMODES = [25, 50, 100] as const;

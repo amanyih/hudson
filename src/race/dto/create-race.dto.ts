@@ -1,39 +1,51 @@
-import { SUBMODE } from '../../shared/types/types.config';
+import { Transform } from 'class-transformer';
 import {
-  IsBoolean,
-  IsString,
+  ArrayMaxSize,
   IsArray,
+  IsBoolean,
+  IsIn,
   IsOptional,
-  IsEnum,
-  IsDate,
+  IsString,
+  IsUUID,
+  Length,
+  MaxLength,
 } from 'class-validator';
+import { LANGUAGES, WORD_SUBMODES } from '../../shared/types/types.config';
+
+const trim = ({ value }: { value: unknown }) =>
+  typeof value === 'string' ? value.trim() : value;
 
 export class CreateRaceDto {
+  @Transform(trim)
   @IsString()
+  @Length(1, 60)
   name: string;
 
   @IsOptional()
+  @Transform(trim)
   @IsString()
+  @MaxLength(200)
   description?: string;
 
-  @IsEnum(SUBMODE)
-  subMode: SUBMODE;
+  /** Number of words in the race text. */
+  @IsIn(WORD_SUBMODES)
+  subMode: number;
 
-  @IsDate()
-  startTime: Date;
-
-  @IsString()
+  @IsIn(LANGUAGES)
   language: string;
 
   @IsBoolean()
-  hasNumbers: boolean;
+  hasNumbers: boolean = false;
 
   @IsBoolean()
-  hasPunctuation: boolean;
+  hasPunctuation: boolean = false;
 
   @IsBoolean()
-  isPublic: boolean;
+  isPublic: boolean = true;
 
+  @IsOptional()
   @IsArray()
-  invitedUsers: string[];
+  @ArrayMaxSize(20)
+  @IsUUID('4', { each: true })
+  invitedUsers: string[] = [];
 }

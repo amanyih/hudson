@@ -1,15 +1,16 @@
-import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
-import {
-  createRemoteJWKSet,
-  errors as joseErrors,
-  jwtVerify,
-  JWTPayload,
-} from 'jose';
+import { errors as joseErrors, jwtVerify, JWTPayload } from 'jose';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthConfig, Config } from '../shared/types/config.type';
 import { UserSelect } from '../user/dto/user.response.dto';
+import { JWKS, JwksResolver } from './jwks.provider';
 
 type BetterAuthPayload = JWTPayload & {
   email?: string;
@@ -22,11 +23,11 @@ type BetterAuthPayload = JWTPayload & {
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
-  private jwks?: ReturnType<typeof createRemoteJWKSet>;
 
   constructor(
     private prisma: PrismaService,
     private configService: ConfigService,
+    @Inject(JWKS) private jwks: JwksResolver | null,
   ) {}
 
   /**
@@ -35,17 +36,13 @@ export class AuthService {
    * reported as 401 rather than leaking as a 500.
    */
   async verifyBetterAuthToken(token: string) {
-    const { jwksUrl, issuer, audience } = this.configService.get<AuthConfig>(
+    const { issuer, audience } = this.configService.get<AuthConfig>(
       Config.AUTH,
     ).jwt;
 
-    if (!jwksUrl) {
+    if (!this.jwks) {
       this.logger.error('BETTER_AUTH_JWKS_URL is not configured');
       throw new UnauthorizedException('Authentication is not configured');
-    }
-
-    if (!this.jwks) {
-      this.jwks = createRemoteJWKSet(new URL(jwksUrl));
     }
 
     let payload: BetterAuthPayload;

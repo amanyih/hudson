@@ -19,8 +19,4 @@ export class PrismaService extends PrismaClient implements OnModuleInit {
   async onModuleInit() {
     await this.$connect();
   }
-
-  cleanup() {
-    return this.$transaction([this.user.deleteMany()]);
-  }
 }

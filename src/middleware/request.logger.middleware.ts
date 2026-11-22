@@ -1,39 +1,19 @@
-import { Injectable, NestMiddleware, Logger } from '@nestjs/common';
-import { Request, Response, NextFunction } from 'express';
+import { Injectable, Logger, NestMiddleware } from '@nestjs/common';
+import { NextFunction, Request, Response } from 'express';
 
+/** One access-log line per request; bodies are never logged. */
 @Injectable()
 export class RequestLoggerMiddleware implements NestMiddleware {
-  private readonly logger = new Logger(RequestLoggerMiddleware.name);
+  private readonly logger = new Logger('Access');
 
   use(req: Request, res: Response, next: NextFunction) {
-    const { method, originalUrl, body } = req;
-    const formattedBody = JSON.stringify(this.redact(body), null, 2);
-    const date = new Date().toLocaleString();
-    this.logger.log(
-      `\n ${method}: ${originalUrl} - ${date} \n Body: ${formattedBody}`,
-    );
+    if (process.env.NODE_ENV === 'test') return next();
+    const started = Date.now();
+    res.on('finish', () => {
+      this.logger.log(
+        `${req.method} ${req.originalUrl} ${res.statusCode} ${Date.now() - started}ms`,
+      );
+    });
     next();
-  }
-
-  private redact(value: unknown) {
-    if (!value || typeof value !== 'object') {
-      return value;
-    }
-
-    const sensitive = new Set([
-      'password',
-      'passwordHash',
-      'token',
-      'accessToken',
-      'refreshToken',
-      'authorization',
-    ]);
-
-    return Object.fromEntries(
-      Object.entries(value).map(([key, entry]) => [
-        key,
-        sensitive.has(key) ? '[REDACTED]' : entry,
-      ]),
-    );
   }
 }

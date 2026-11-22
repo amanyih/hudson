@@ -1,14 +1,13 @@
 import { Module } from '@nestjs/common';
-import { RaceController } from './race.controller';
-import { RaceService } from './race.service';
-import { RaceGateway } from './race.gateway';
-import { RaceResultModule } from '../race-result/race-result.module';
-import { NotificationModule } from '../notification/notification.module';
 import { AuthModule } from '../auth/auth.module';
+import { RaceTextService } from './race-text.service';
+import { RaceController } from './race.controller';
+import { RaceGateway } from './race.gateway';
+import { RaceService } from './race.service';
 
 @Module({
-  imports: [RaceResultModule, NotificationModule, AuthModule],
+  imports: [AuthModule],
   controllers: [RaceController],
-  providers: [RaceService, RaceGateway],
+  providers: [RaceService, RaceGateway, RaceTextService],
 })
 export class RaceModule {}

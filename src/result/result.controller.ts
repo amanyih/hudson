@@ -1,17 +1,20 @@
 import {
-  Controller,
-  Get,
-  Post,
   Body,
-  Param,
+  Controller,
   Delete,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Post,
   Query,
 } from '@nestjs/common';
-import { ResultService } from './result.service';
-import { CreateResultDto } from './dto/create-result.dto';
-import { PaginationDto } from '../shared/types/pagination.dto';
-import { GetUser } from '../auth/decorator/get-user.decorator';
 import { User } from '@prisma/client';
+import { GetUser } from '../auth/decorator/get-user.decorator';
+import { Public } from '../auth/decorator/public.decorator';
+import { PaginationDto } from '../shared/types/pagination.dto';
+import { CreateResultDto } from './dto/create-result.dto';
+import { LeaderboardQueryDto } from './dto/leaderboard-query.dto';
+import { ResultService } from './result.service';
 
 @Controller('result')
 export class ResultController {
@@ -22,35 +25,24 @@ export class ResultController {
     return this.resultService.create(createResultDto, user.id);
   }
 
-  @Get()
-  findAll(@Query() paginationDto: PaginationDto) {
-    return this.resultService.findAll(paginationDto);
-  }
-
   @Get('me')
   findMine(@Query() paginationDto: PaginationDto, @GetUser() user: User) {
     return this.resultService.findForUser(user.id, paginationDto);
   }
 
+  @Public()
   @Get('leaderboard')
-  leaderboard(@Query() query: Record<string, string>) {
-    return this.resultService.getLeaderboard({
-      mode: query.mode,
-      submode: query.submode ? Number(query.submode) : undefined,
-      language: query.language,
-      punctuation: query.punctuation ? query.punctuation === 'true' : undefined,
-      numbers: query.numbers ? query.numbers === 'true' : undefined,
-      limit: query.limit ? Number(query.limit) : undefined,
-    });
+  leaderboard(@Query() query: LeaderboardQueryDto) {
+    return this.resultService.getLeaderboard(query);
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.resultService.findOne(id);
+  findOne(@Param('id', ParseUUIDPipe) id: string, @GetUser() user: User) {
+    return this.resultService.findOwned(id, user.id);
   }
 
   @Delete(':id')
-  remove(@Param('id') id: string) {
-    return this.resultService.remove(id);
+  remove(@Param('id', ParseUUIDPipe) id: string, @GetUser() user: User) {
+    return this.resultService.remove(id, user.id);
   }
 }

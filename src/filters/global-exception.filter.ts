@@ -1,20 +1,36 @@
 import {
-  ExceptionFilter,
-  Catch,
   ArgumentsHost,
+  Catch,
+  ExceptionFilter,
   HttpException,
   HttpStatus,
+  Logger,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+
+/** Maps known Prisma request errors to HTTP semantics. */
+const PRISMA_STATUS: Record<string, [HttpStatus, string]> = {
+  P2002: [HttpStatus.CONFLICT, 'Resource already exists'],
+  P2003: [HttpStatus.BAD_REQUEST, 'Related resource does not exist'],
+  P2025: [HttpStatus.NOT_FOUND, 'Resource not found'],
+};
 
 @Catch()
 export class GlobalExceptionFilter implements ExceptionFilter {
+  private readonly logger = new Logger('HTTP');
+
   catch(exception: unknown, host: ArgumentsHost) {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse();
     const request = ctx.getRequest();
-    const status = this.getStatus(exception);
+    const [status, message] = this.describe(exception);
 
-    const message = this.getExceptionMessage(exception);
+    if (status >= 500) {
+      this.logger.error(
+        `${request.method} ${request.url}`,
+        exception instanceof Error ? exception.stack : String(exception),
+      );
+    }
 
     response.status(status).json({
       success: false,
@@ -25,26 +41,23 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     });
   }
 
-  getExceptionMessage(exception: unknown) {
-    console.error(exception);
+  private describe(exception: unknown): [number, unknown] {
     if (exception instanceof HttpException) {
-      const response = exception.getResponse();
-
-      if (typeof response === 'string') {
-        return response;
-      }
-
-      if (typeof response === 'object') {
-        return response['message'];
-      }
+      const body = exception.getResponse();
+      const message =
+        typeof body === 'object' && body !== null && 'message' in body
+          ? body['message']
+          : body;
+      return [exception.getStatus(), message];
     }
-    return 'Internal server error';
-  }
 
-  getStatus(exception: unknown) {
-    if (exception instanceof HttpException) {
-      return exception.getStatus();
+    if (
+      exception instanceof Prisma.PrismaClientKnownRequestError &&
+      PRISMA_STATUS[exception.code]
+    ) {
+      return PRISMA_STATUS[exception.code];
     }
-    return HttpStatus.INTERNAL_SERVER_ERROR;
+
+    return [HttpStatus.INTERNAL_SERVER_ERROR, 'Internal server error'];
   }
 }

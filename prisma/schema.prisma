@@ -50,6 +50,7 @@ model Result {
   User User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, mode, submode, testLanguage, punctuation, numbers])
+  @@index([mode, submode, testLanguage, punctuation, numbers, wpm])
   @@index([createdAt])
 }
 
@@ -70,7 +71,7 @@ model Config {
   id     String @id @default(uuid())
   theme  Theme  @default(SYSTEM)
   words  Int    @default(25)
-  time   Int    @default(60)
+  time   Int    @default(30)
   mode   Mode   @default(TIME)
   userId String @unique
   User   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -116,11 +117,12 @@ model Race {
   chatMessages   Message[]  @relation("RaceMessages")
   createdAt      DateTime   @default(now())
   startedAt      DateTime?
+  endsAt         DateTime?
   isFinished     Boolean    @default(false)
   userId         String
 
   RaceResult RaceResult[]
-  User       User         @relation(fields: [userId], references: [id])
+  User       User         @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([isPublic, status, createdAt])
   @@index([userId])
@@ -132,6 +134,7 @@ model RaceResult {
   userId         String
   wordsTyped     Int
   completionTime Int?
+  wpm            Float   @default(0)
   accuracy       Float
   rank           Int
   isWinner       Boolean @default(false)

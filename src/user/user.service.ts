@@ -1,24 +1,11 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { UpdateUserDto } from './dto/update-user.dto';
 import { PrismaService } from '../prisma/prisma.service';
-import { PaginationDto } from '../shared/types/pagination.dto';
 import { User } from '@prisma/client';
 import { UserSelect } from './dto/user.response.dto';
 
 @Injectable()
 export class UserService {
   constructor(private prisma: PrismaService) {}
-
-  async findAll(pagination: PaginationDto): Promise<User[]> {
-    const { page, limit } = pagination;
-    const take = limit;
-    const skip = page * limit;
-    return this.prisma.user.findMany({
-      take,
-      skip,
-      select: UserSelect,
-    });
-  }
 
   async findOne(id: string) {
     const existingUser = await this.prisma.user.findFirst({
@@ -35,20 +22,6 @@ export class UserService {
     return existingUser;
   }
 
-  async update(id: string, updateUserDto: UpdateUserDto) {
-    await this.findOne(id);
-
-    const user = await this.prisma.user.update({
-      where: {
-        id,
-      },
-      data: updateUserDto,
-      select: UserSelect,
-    });
-
-    return user;
-  }
-
   async remove(id: string): Promise<{ deleted: boolean }> {
     await this.findOne(id);
 
@@ -61,15 +34,6 @@ export class UserService {
     return {
       deleted: true,
     };
-  }
-
-  async findByEmail(email: string): Promise<User> {
-    return this.prisma.user.findFirst({
-      where: {
-        email,
-      },
-      select: UserSelect,
-    });
   }
 
   async getMe(id: string): Promise<User> {
@@ -142,5 +106,26 @@ export class UserService {
     }
 
     return user;
+  }
+
+  /** Case-insensitive display-name search, excluding the caller. */
+  search(q: string, limit: number, excludeUserId: string) {
+    return this.prisma.userData
+      .findMany({
+        where: {
+          displayName: { contains: q, mode: 'insensitive' },
+          userId: { not: excludeUserId },
+        },
+        select: { userId: true, displayName: true, avatar: true },
+        orderBy: { displayName: 'asc' },
+        take: limit,
+      })
+      .then(rows =>
+        rows.map(row => ({
+          id: row.userId,
+          displayName: row.displayName,
+          avatar: row.avatar,
+        })),
+      );
   }
 }
