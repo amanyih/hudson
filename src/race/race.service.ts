@@ -17,7 +17,8 @@ import { ProgressService } from '../progress/progress.service';
 import { Config, RaceConfig } from '../shared/types/config.type';
 import { Language } from '../shared/types/types.config';
 import { PaginationDto } from '../shared/types/pagination.dto';
-import { CreateRaceDto } from './dto/create-race.dto';
+import { CreateRaceDto, UpdateRaceDto } from './dto/create-race.dto';
+import { generateRaceName } from './race-name';
 import { RaceTextService } from './race-text.service';
 
 /** Finishes arriving slightly after the deadline (network latency) count. */
@@ -193,7 +194,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
     const race = await this.prisma.$transaction(async tx => {
       const race = await tx.race.create({
         data: {
-          name: dto.name,
+          name: dto.name || generateRaceName(),
           description: dto.description,
           subMode: dto.subMode,
           language: dto.language,
@@ -298,6 +299,100 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
   async getState(raceId: string, userId: string): Promise<RaceState> {
     const race = await this.findVisible(raceId, userId);
     return this.buildState(race);
+  }
+
+  /**
+   * Host edits the lobby. Changing the length, language, punctuation or
+   * numbers deals a fresh text.
+   */
+  async update(
+    raceId: string,
+    userId: string,
+    dto: UpdateRaceDto,
+  ): Promise<RaceState> {
+    const race = await this.findRace(raceId);
+    if (race.userId !== userId) {
+      throw new ForbiddenException('Only the host can change the race');
+    }
+    const next = {
+      subMode: dto.subMode ?? race.subMode,
+      language: dto.language ?? race.language,
+      hasNumbers: dto.hasNumbers ?? race.hasNumbers,
+      hasPunctuation: dto.hasPunctuation ?? race.hasPunctuation,
+    };
+    const textChanged =
+      next.subMode !== race.subMode ||
+      next.language !== race.language ||
+      next.hasNumbers !== race.hasNumbers ||
+      next.hasPunctuation !== race.hasPunctuation;
+
+    const { count } = await this.prisma.race.updateMany({
+      where: { id: raceId, status: RaceStatus.WAITING },
+      data: {
+        ...dto,
+        ...(textChanged && {
+          text: this.text.generate({
+            words: next.subMode,
+            language: next.language as Language,
+            punctuation: next.hasPunctuation,
+            numbers: next.hasNumbers,
+          }),
+        }),
+      },
+    });
+    if (!count) {
+      throw new BadRequestException('The race has already started');
+    }
+    this.events.emit('state', raceId);
+    return this.buildState(await this.findRace(raceId));
+  }
+
+  /** Anyone in the lobby can invite more players. */
+  async invite(
+    raceId: string,
+    userId: string,
+    userIds: string[],
+  ): Promise<RaceState> {
+    const race = await this.findRace(raceId);
+    if (!race.participants.includes(userId)) {
+      throw new ForbiddenException('Join the race to invite players');
+    }
+    if (race.status !== RaceStatus.WAITING) {
+      throw new BadRequestException('The race has already started');
+    }
+    const candidates = userIds.filter(
+      id =>
+        id !== userId &&
+        !race.participants.includes(id) &&
+        !race.invitedUsers.includes(id),
+    );
+    const found = candidates.length
+      ? await this.prisma.user.findMany({
+          where: { id: { in: candidates } },
+          select: { id: true },
+        })
+      : [];
+    const added = found.map(u => u.id);
+    if (added.length) {
+      await this.prisma.$transaction([
+        this.prisma.race.update({
+          where: { id: raceId },
+          data: { invitedUsers: { push: added } },
+        }),
+        this.prisma.notification.createMany({
+          data: added.map(invitee => ({
+            userId: invitee,
+            title: 'Race invitation',
+            description: `You were invited to "${race.name}".`,
+            type: NotificationType.INFO,
+            targetUrl: `/typing/race/${race.id}`,
+          })),
+        }),
+      ]);
+      this.notifications.ping(added);
+      this.events.emit('state', raceId);
+    }
+    return this.buildState(await this.findRace(raceId));
   }
 
   /** Host cancels a race that hasn't started. */

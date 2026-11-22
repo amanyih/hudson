@@ -258,6 +258,101 @@ describe('Races (e2e)', () => {
     expect(await titles(host)).toContain('Race invitation');
   });
 
+  it('creates a race from defaults and lets the host tune the lobby', async () => {
+    const host = await ctx.user({ name: 'Host' });
+    const guest = await ctx.user({ name: 'Guest' });
+    const friend = await ctx.user({ name: 'Friend' });
+    const friendId = (
+      await ctx.http().get('/api/user/me').set(bearer(friend.token))
+    ).body.data.id;
+
+    const race = (
+      await ctx
+        .http()
+        .post('/api/race')
+        .set(bearer(host.token))
+        .send({})
+        .expect(201)
+    ).body.data;
+    expect(race.name).toMatch(/^\w+ [\w ]+$/);
+    expect(race).toMatchObject({
+      subMode: 25,
+      language: 'english',
+      isPublic: true,
+    });
+    const before = await ctx.prisma.race.findUniqueOrThrow({
+      where: { id: race.id },
+    });
+
+    const updated = (
+      await ctx
+        .http()
+        .patch(`/api/race/${race.id}`)
+        .set(bearer(host.token))
+        .send({ name: 'Sunday Cup', subMode: 50, hasPunctuation: true })
+        .expect(200)
+    ).body.data;
+    expect(updated).toMatchObject({
+      name: 'Sunday Cup',
+      subMode: 50,
+      hasPunctuation: true,
+    });
+    const after = await ctx.prisma.race.findUniqueOrThrow({
+      where: { id: race.id },
+    });
+    expect(after.text).not.toBe(before.text);
+    expect(after.text.split(' ')).toHaveLength(50);
+
+    // Renaming alone keeps the text.
+    await ctx
+      .http()
+      .patch(`/api/race/${race.id}`)
+      .set(bearer(host.token))
+      .send({ name: 'Monday Cup' })
+      .expect(200);
+    expect(
+      (await ctx.prisma.race.findUniqueOrThrow({ where: { id: race.id } }))
+        .text,
+    ).toBe(after.text);
+
+    await ctx
+      .http()
+      .patch(`/api/race/${race.id}`)
+      .set(bearer(guest.token))
+      .send({ name: 'Mine now' })
+      .expect(403);
+    await ctx
+      .http()
+      .patch(`/api/race/${race.id}`)
+      .set(bearer(host.token))
+      .send({ subMode: 7 })
+      .expect(400);
+
+    // Invites from the lobby: only racers can invite, and invitees are told.
+    await ctx
+      .http()
+      .post(`/api/race/${race.id}/invite`)
+      .set(bearer(guest.token))
+      .send({ userIds: [friendId] })
+      .expect(403);
+    const invited = (
+      await ctx
+        .http()
+        .post(`/api/race/${race.id}/invite`)
+        .set(bearer(host.token))
+        .send({ userIds: [friendId, friendId] })
+        .expect(201)
+    ).body.data;
+    expect(invited.invitedUsers).toEqual([friendId]);
+    const notes = (
+      await ctx.http().get('/api/notification').set(bearer(friend.token))
+    ).body.data;
+    expect(notes[0]).toMatchObject({
+      title: 'Race invitation',
+      targetUrl: `/typing/race/${race.id}`,
+    });
+  });
+
   it('lists public races to guests without exposing private ones', async () => {
     const host = await ctx.user({ name: 'Host' });
     const open = await createRace(host, { name: 'Open Cup' });
