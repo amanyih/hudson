@@ -353,6 +353,33 @@ describe('Hudson API (e2e)', () => {
 
       await ctx.http().get('/api/result/leaderboard?submode=abc').expect(400);
       await ctx.http().get('/api/result/leaderboard?limit=1000').expect(400);
+      expect(board[0]).toHaveProperty('consistency');
+      expect(board[0]).toHaveProperty('xp');
+
+      // Board summary, with your own rank when signed in.
+      const summary = (
+        await ctx
+          .http()
+          .get(
+            '/api/result/leaderboard/summary?mode=TIME&submode=30&language=english',
+          )
+          .expect(200)
+      ).body.data;
+      expect(summary).toMatchObject({
+        typists: 2,
+        median: 75,
+        top: 80,
+        me: null,
+      });
+      const mine = (
+        await ctx
+          .http()
+          .get(
+            '/api/result/leaderboard/summary?mode=TIME&submode=30&language=english',
+          )
+          .set(bearer(b.token))
+      ).body.data;
+      expect(mine.me).toMatchObject({ rank: 2, wpm: 70 });
     });
   });
 
@@ -952,31 +979,37 @@ describe('Hudson API (e2e)', () => {
         .set(bearer(user.token))
         .expect(400);
 
-      // The same data is public by @username (no login), races included.
       const { username } = (
         await ctx.http().get('/api/user/me').set(bearer(user.token))
       ).body.data;
+      // Public profiles only get the shareable parts (no login needed).
       const pub = (
         await ctx
           .http()
-          .get(`/api/dashboard/user/@${username}?range=all`)
+          .get(`/api/dashboard/user/@${username}?tz=60`)
           .expect(200)
       ).body.data;
-      expect(pub.kpis.tests).toBe(4);
-      const pubHistory = (
-        await ctx
-          .http()
-          .get(`/api/dashboard/user/${username}/history`)
-          .expect(200)
-      ).body.data;
-      expect(pubHistory.total).toBe(4);
-      const pubRaces = (
-        await ctx
-          .http()
-          .get(`/api/dashboard/user/${username}/races`)
-          .expect(200)
-      ).body.data;
-      expect(pubRaces).toMatchObject({ items: [], total: 0 });
+      expect(pub.kpis).toMatchObject({
+        tests: 4,
+        bestWpm: 70,
+        currentStreak: 1,
+      });
+      expect(pub.bests[0]).toMatchObject({
+        wpm: 70,
+        mode: 'TIME',
+        submode: 30,
+      });
+      expect(pub.calendar).toHaveLength(1);
+      expect(pub.races).toMatchObject({ entered: 0 });
+      for (const hidden of ['keys', 'hours', 'breakdowns', 'trend']) {
+        expect(pub).not.toHaveProperty(hidden);
+      }
+      // History is private.
+      await ctx
+        .http()
+        .get(`/api/dashboard/user/${username}/history`)
+        .expect(404);
+      await ctx.http().get(`/api/dashboard/user/${username}/races`).expect(404);
       await ctx.http().get('/api/dashboard/user/nobody_here_123').expect(404);
       await ctx.http().get('/api/dashboard/me').expect(401);
     });

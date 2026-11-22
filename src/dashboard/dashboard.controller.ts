@@ -10,8 +10,8 @@ import {
 } from './dto/dashboard-query.dto';
 
 /**
- * Profile dashboard data and full history. Typing stats are public (like the
- * rest of a profile); single results stay private to their owner.
+ * Profile dashboard data and full history for the signed-in user, plus a
+ * reduced public view of anyone's profile.
  */
 @Controller('dashboard')
 export class DashboardController {
@@ -32,27 +32,14 @@ export class DashboardController {
     return this.dashboard.races(user.id, q);
   }
 
+  /** A public profile's numbers: only the shareable parts (see publicView). */
   @Public()
   @Get('user/:handle')
-  async of(@Param('handle') handle: string, @Query() q: DashboardQueryDto) {
-    return this.dashboard.dashboard(await this.dashboard.resolve(handle), q);
-  }
-
-  @Public()
-  @Get('user/:handle/history')
-  async historyOf(
-    @Param('handle') handle: string,
-    @Query() q: HistoryQueryDto,
-  ) {
-    return this.dashboard.history(await this.dashboard.resolve(handle), q);
-  }
-
-  @Public()
-  @Get('user/:handle/races')
-  async racesOf(
-    @Param('handle') handle: string,
-    @Query() q: RaceHistoryQueryDto,
-  ) {
-    return this.dashboard.races(await this.dashboard.resolve(handle), q);
+  async of(@Param('handle') handle: string, @Query('tz') tz?: string) {
+    const offset = Math.max(-840, Math.min(840, Number(tz) || 0));
+    return this.dashboard.publicView(
+      await this.dashboard.resolve(handle),
+      offset,
+    );
   }
 }

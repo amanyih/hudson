@@ -22,6 +22,8 @@ export type LeaderboardEntry = {
   wpm: number;
   rawWpm: number;
   accuracy: number;
+  consistency: number;
+  xp: number;
   createdAt: Date;
 };
 
@@ -101,7 +103,7 @@ export class ResultService {
   }
 
   /** Each user's single best result for the given test configuration. */
-  async getLeaderboard(q: LeaderboardQueryDto): Promise<LeaderboardEntry[]> {
+  private leaderboardFilters(q: LeaderboardQueryDto) {
     const filters = [
       Prisma.sql`r."mode" = ${q.mode}`,
       Prisma.sql`r."submode" = ${q.submode}`,
@@ -114,11 +116,16 @@ export class ResultService {
     if (q.numbers !== undefined) {
       filters.push(Prisma.sql`r."numbers" = ${q.numbers}`);
     }
+    return filters;
+  }
 
+  async getLeaderboard(q: LeaderboardQueryDto): Promise<LeaderboardEntry[]> {
+    const filters = this.leaderboardFilters(q);
     const rows = await this.prisma.$queryRaw<Omit<LeaderboardEntry, 'rank'>[]>`
       SELECT best.* FROM (
         SELECT DISTINCT ON (r."userId")
-          r."userId", r."wpm", r."rawWpm", r."accuracy", r."createdAt",
+          r."userId", r."wpm", r."rawWpm", r."accuracy", r."consistency", r."createdAt",
+          COALESCE(ud."xp", 0) AS "xp",
           u."username",
           COALESCE(NULLIF(ud."displayName", ''), u."username") AS "displayName",
           COALESCE(ud."avatar", '') AS "avatar"
@@ -133,6 +140,57 @@ export class ResultService {
     `;
 
     return rows.map((row, index) => ({ rank: index + 1, ...row }));
+  }
+
+  /**
+   * Board summary for the same filters: how many typists are on it, the
+   * median of their bests, and (signed in) your own rank and best.
+   */
+  async leaderboardSummary(q: LeaderboardQueryDto, userId?: string) {
+    const filters = this.leaderboardFilters(q);
+    const [summary] = await this.prisma.$queryRaw<
+      { typists: bigint; median: number | null; top: number | null }[]
+    >`
+      SELECT COUNT(*) AS "typists",
+        percentile_cont(0.5) WITHIN GROUP (ORDER BY best."wpm") AS "median",
+        MAX(best."wpm") AS "top"
+      FROM (
+        SELECT r."userId", MAX(r."wpm") AS "wpm"
+        FROM "Result" r WHERE ${Prisma.join(filters, ' AND ')}
+        GROUP BY r."userId"
+      ) best
+    `;
+    let me: {
+      rank: number;
+      wpm: number;
+      accuracy: number;
+      createdAt: Date;
+    } | null = null;
+    if (userId) {
+      const [mine] = await this.prisma.$queryRaw<
+        { wpm: number; accuracy: number; createdAt: Date }[]
+      >`
+        SELECT r."wpm", r."accuracy", r."createdAt" FROM "Result" r
+        WHERE ${Prisma.join(filters, ' AND ')} AND r."userId" = ${userId}
+        ORDER BY r."wpm" DESC, r."accuracy" DESC, r."createdAt" ASC LIMIT 1
+      `;
+      if (mine) {
+        const [ahead] = await this.prisma.$queryRaw<{ n: bigint }[]>`
+          SELECT COUNT(*) AS "n" FROM (
+            SELECT r."userId", MAX(r."wpm") AS "wpm"
+            FROM "Result" r WHERE ${Prisma.join(filters, ' AND ')}
+            GROUP BY r."userId"
+          ) best WHERE best."wpm" > ${mine.wpm}
+        `;
+        me = { rank: Number(ahead.n) + 1, ...mine };
+      }
+    }
+    return {
+      typists: Number(summary.typists),
+      median: summary.median === null ? null : Math.round(summary.median),
+      top: summary.top,
+      me,
+    };
   }
 
   async findOwned(id: string, userId: string): Promise<Result> {

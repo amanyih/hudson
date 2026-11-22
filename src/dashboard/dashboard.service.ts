@@ -300,6 +300,59 @@ export class DashboardService {
     };
   }
 
+  /**
+   * What anyone can see on a public profile: headline numbers, personal
+   * bests, the activity calendar and race totals. Keys, timing habits,
+   * breakdowns and the full history stay private.
+   */
+  async publicView(userId: string, tz: number) {
+    const full = await this.dashboard(userId, {
+      range: 'all',
+      tz,
+    } as DashboardQueryDto);
+    const bests = await this.prisma.$queryRaw<
+      {
+        mode: string;
+        submode: number;
+        testLanguage: string;
+        wpm: number;
+        accuracy: number;
+        createdAt: Date;
+      }[]
+    >`
+      SELECT DISTINCT ON (r."mode", r."submode", r."testLanguage")
+        r."mode", r."submode", r."testLanguage", r."wpm", r."accuracy", r."createdAt"
+      FROM "Result" r
+      WHERE r."userId" = ${userId} AND r."kind" IN ('free', 'adaptive')
+      ORDER BY r."mode", r."submode", r."testLanguage", r."wpm" DESC, r."createdAt" ASC
+    `;
+    const k = full.kpis;
+    return {
+      kpis: {
+        bestWpm: k.bestAll,
+        avg30: k.avg30,
+        tests: k.tests,
+        timeMs: k.timeMs,
+        currentStreak: k.currentStreak,
+        longestStreak: k.longestStreak,
+        activeDays: k.activeDays,
+      },
+      bests: bests
+        .sort((a, b) => b.wpm - a.wpm)
+        .slice(0, 12)
+        .map(b => ({
+          mode: b.mode,
+          submode: b.submode,
+          language: b.testLanguage,
+          wpm: Math.round(b.wpm * 10) / 10,
+          accuracy: Math.round(b.accuracy * 10) / 10,
+          at: b.createdAt,
+        })),
+      calendar: full.calendar,
+      races: full.races,
+    };
+  }
+
   /** Paginated, filtered, sortable practice history. */
   async history(userId: string, q: HistoryQueryDto) {
     const where: Prisma.ResultWhereInput = { userId };

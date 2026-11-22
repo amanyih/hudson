@@ -42,6 +42,16 @@ export class ResultController {
     return this.resultService.getLeaderboard(query);
   }
 
+  /** Typists on the board, the median best and (signed in) your rank. */
+  @Public()
+  @Get('leaderboard/summary')
+  leaderboardSummary(
+    @Query() query: LeaderboardQueryDto,
+    @GetUser() user?: User,
+  ) {
+    return this.resultService.leaderboardSummary(query, user?.id);
+  }
+
   @Get(':id')
   findOne(@Param('id', ParseUUIDPipe) id: string, @GetUser() user: User) {
     return this.resultService.findOwned(id, user.id);
