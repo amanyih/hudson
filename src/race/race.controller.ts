@@ -40,12 +40,11 @@ export class RaceController {
     return this.raceService.listOpen(pagination, user?.id);
   }
 
+  /** Live counts and the latest winners for the races page. */
   @Public()
-  @Get('leaderboard')
-  leaderboard(
-    @Query('limit', new DefaultValuePipe(50), ParseIntPipe) limit: number,
-  ) {
-    return this.raceService.leaderboard(clamp(limit));
+  @Get('pulse')
+  pulse() {
+    return this.raceService.pulse();
   }
 
   @Get('results/me')

@@ -88,6 +88,8 @@ export type RaceListItem = {
   hasPunctuation: boolean;
   host: Profile;
   participantCount: number;
+  /** The first few racers, for avatar stacks. */
+  racers: Profile[];
   createdAt: Date;
 };
 
@@ -265,6 +267,9 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       take: limit,
     });
 
+    const racers = await this.profiles([
+      ...new Set(races.flatMap(r => r.participants.slice(0, 6))),
+    ]);
     return races.map(race => ({
       id: race.id,
       name: race.name,
@@ -282,6 +287,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
         avatar: race.User.UserData?.avatar || '',
       },
       participantCount: race.participants.length,
+      racers: race.participants.slice(0, 6).map(id => racers.get(id)),
       createdAt: race.createdAt,
     }));
   }
@@ -515,6 +521,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
     raceId: string,
     userId: string,
     typedText: string,
+    mistakes = 0,
   ): Promise<RaceState> {
     const now = Date.now();
     const race = await this.findRace(raceId);
@@ -533,7 +540,13 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
     if (typed.length !== target.length) {
       throw new BadRequestException('Finish the whole text before submitting');
     }
-    const correct = target.filter((char, i) => typed[i] === char).length;
+    // Mashing keys to the end isn't finishing: every mistake must be fixed.
+    if (typed.some((char, i) => char !== target[i])) {
+      throw new BadRequestException(
+        'Fix your mistakes before crossing the line',
+      );
+    }
+    const correct = target.length;
     const completionTime = Math.max(1, now - race.startTime.getTime());
     const wpm = correct / 5 / (completionTime / 60_000);
     if (wpm > this.raceConfig.maxWpm) {
@@ -548,7 +561,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
           completionTime,
           wordsTyped: race.subMode,
           wpm: round(wpm),
-          accuracy: round((correct / target.length) * 100),
+          accuracy: round((correct / (correct + mistakes)) * 100),
           rank: 0,
         },
       });
@@ -761,38 +774,58 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
 
   // ------------------------------------------------------------- history/chat
 
-  async leaderboard(limit: number) {
-    const rows = await this.prisma.$queryRaw<
-      {
-        userId: string;
-        username: string;
-        displayName: string;
-        avatar: string;
-        wins: bigint;
-        completedRaces: bigint;
-      }[]
-    >`
-      SELECT rr."userId", u."username",
-        COALESCE(NULLIF(ud."displayName", ''), u."username") AS "displayName",
-        COALESCE(ud."avatar", '') AS "avatar",
-        COUNT(*) FILTER (WHERE rr."isWinner") AS "wins",
-        COUNT(*) FILTER (WHERE rr."completionTime" IS NOT NULL) AS "completedRaces"
-      FROM "RaceResult" rr
-      JOIN "User" u ON u."id" = rr."userId"
-      LEFT JOIN "UserData" ud ON ud."userId" = rr."userId"
-      GROUP BY rr."userId", u."username", ud."displayName", ud."avatar"
-      ORDER BY "wins" DESC, "completedRaces" DESC, rr."userId" ASC
-      LIMIT ${limit}
-    `;
-    return rows.map((row, index) => ({
-      rank: index + 1,
-      userId: row.userId,
-      username: row.username,
-      displayName: row.displayName,
-      avatar: row.avatar,
-      wins: Number(row.wins),
-      completedRaces: Number(row.completedRaces),
-    }));
+  /**
+   * The races page heartbeat: what's open, what's running, who's connected
+   * and the latest winners.
+   */
+  async pulse() {
+    const [open, racing, finished] = await Promise.all([
+      this.prisma.race.count({
+        where: { isPublic: true, status: RaceStatus.WAITING },
+      }),
+      this.prisma.race.count({
+        where: {
+          status: { in: [RaceStatus.COUNTDOWN, RaceStatus.RUNNING] },
+        },
+      }),
+      this.prisma.race.findMany({
+        where: { status: RaceStatus.FINISHED, isPublic: true },
+        orderBy: { startTime: 'desc' },
+        take: 8,
+        select: {
+          id: true,
+          name: true,
+          startTime: true,
+          participants: true,
+          RaceResult: {
+            where: { isWinner: true },
+            select: { userId: true, wpm: true, completionTime: true },
+          },
+        },
+      }),
+    ]);
+    const online = new Set<string>();
+    for (const users of this.presence.values()) {
+      for (const [id, count] of users) if (count > 0) online.add(id);
+    }
+    const winners = await this.profiles(
+      finished.flatMap(r => r.RaceResult.map(w => w.userId)),
+    );
+    return {
+      open,
+      racing,
+      racersOnline: online.size,
+      recent: finished
+        .filter(r => r.RaceResult.length)
+        .map(r => ({
+          raceId: r.id,
+          name: r.name,
+          racers: r.participants.length,
+          at: r.startTime.toISOString(),
+          winner: winners.get(r.RaceResult[0].userId),
+          wpm: r.RaceResult[0].wpm,
+        })),
+    };
   }
 
   async historyFor(userId: string, limit: number) {

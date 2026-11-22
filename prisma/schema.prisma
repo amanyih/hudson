@@ -115,6 +115,8 @@ model Badge {
   icon            String
   xp              Int
   type            BadgeType
+  /// Display order (position in badge.definitions.ts).
+  sort            Int               @default(0)
   UserAchievement UserAchievement[]
 }
 
@@ -208,6 +210,10 @@ enum BadgeType {
   ACCURACY
   TESTS
   TIME
+  STREAK
+  SKILL
+  RACE
+  SOCIAL
 }
 
 enum Theme {

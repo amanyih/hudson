@@ -96,6 +96,26 @@ export class RaceGateway implements OnGatewayInit, OnGatewayDisconnect {
     }
   }
 
+  @SubscribeMessage(RaceEvents.WATCH)
+  watch(@MessageBody() payload: unknown, @ConnectedSocket() client: Socket) {
+    return this.run(async () => {
+      const { raceId } = parse(RaceRefDto, payload);
+      const { user, races } = client.data as SocketData;
+      const state = await this.races.getState(raceId, user.id);
+      await client.join(room(raceId));
+      // Someone already racing who reconnects counts as present again.
+      if (
+        !races.has(raceId) &&
+        state.participants.some(p => p.id === user.id)
+      ) {
+        races.add(raceId);
+        this.races.connected(raceId, user.id);
+        void this.broadcastState(raceId);
+      }
+      return this.races.snapshot(raceId);
+    });
+  }
+
   @SubscribeMessage(RaceEvents.JOIN)
   join(@MessageBody() payload: unknown, @ConnectedSocket() client: Socket) {
     return this.run(async () => {
@@ -153,11 +173,12 @@ export class RaceGateway implements OnGatewayInit, OnGatewayDisconnect {
   @SubscribeMessage(RaceEvents.FINISH)
   finish(@MessageBody() payload: unknown, @ConnectedSocket() client: Socket) {
     return this.run(async () => {
-      const { raceId, typedText } = parse(RaceFinishDto, payload);
+      const { raceId, typedText, mistakes } = parse(RaceFinishDto, payload);
       return this.races.finish(
         raceId,
         (client.data as SocketData).user.id,
         typedText,
+        mistakes,
       );
     });
   }

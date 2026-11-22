@@ -98,26 +98,78 @@ describe('Hudson API (e2e)', () => {
         .set(bearer(user.token))
         .send(practiceResult())
         .expect(201);
-      expect(created.body.data.newBadges.map(b => b.key).sort()).toEqual([
+      // 60 WPM at 97% over 30s: speed tiers up to 60, accuracy, first lap.
+      const keys = created.body.data.newBadges.map(b => b.key).sort();
+      expect(keys).toEqual([
+        'practice_1_test',
+        'practice_30_wpm',
+        'practice_40_wpm',
         'practice_50_wpm',
+        'practice_60_wpm',
         'practice_95_accuracy',
       ]);
+      expect(keys).not.toContain('practice_70_wpm');
 
       const me = (await ctx.http().get('/api/user/me').set(bearer(user.token)))
         .body.data;
+      const badgeXp = me.UserAchievement.reduce(
+        (sum: number, a: { Badge: { xp: number } }) => sum + a.Badge.xp,
+        0,
+      );
       expect(me.UserData).toMatchObject({
         personalBest: 60,
         completedTests: 1,
         timeSpent: 30_000,
-        xp: 10 + 100 + 100,
+        xp: 10 + badgeXp,
       });
-      expect(me.UserAchievement).toHaveLength(2);
+      expect(me.UserAchievement).toHaveLength(keys.length);
 
       const unread = await ctx
         .http()
         .get('/api/notification/unread-count')
         .set(bearer(user.token));
-      expect(unread.body.data.count).toBe(2);
+      expect(unread.body.data.count).toBe(keys.length);
+    });
+
+    it('derives streaks, endurance and friend badges', async () => {
+      const user = await ctx.user();
+      const id = (await ctx.http().get('/api/user/me').set(bearer(user.token)))
+        .body.data.id;
+      // Three consecutive days of results, one of them a 120-second test.
+      for (const [daysAgo, submode] of [
+        [2, 30],
+        [1, 30],
+        [0, 120],
+      ]) {
+        await ctx.prisma.result.create({
+          data: {
+            ...practiceResult({ submode }),
+            keySpacing: [],
+            keyDuration: [],
+            userId: id,
+            createdAt: new Date(Date.now() - daysAgo * 86_400_000),
+          },
+        });
+      }
+      await ctx
+        .http()
+        .post('/api/result')
+        .set(bearer(user.token))
+        .send(practiceResult())
+        .expect(201);
+      const me = (await ctx.http().get('/api/user/me').set(bearer(user.token)))
+        .body.data;
+      const owned = me.UserAchievement.map(
+        (a: { Badge: { key: string } }) => a.Badge.key,
+      );
+      expect(owned).toEqual(
+        expect.arrayContaining(['streak_3', 'endurance_120s']),
+      );
+      expect(owned).not.toContain('streak_7');
+
+      const badges = (await ctx.http().get('/api/badge')).body.data;
+      expect(badges.length).toBeGreaterThanOrEqual(45);
+      expect(badges[0].key).toBe('practice_30_wpm');
     });
 
     it('is idempotent per attempt id', async () => {
@@ -366,13 +418,15 @@ describe('Hudson API (e2e)', () => {
       const a = await ctx.user({ name: 'Doc Hudson' });
       const b = await ctx.user({ name: 'Doc Hudson' });
       const c = await ctx.user({ name: 'ሰላም', email: 'x1@example.test' });
-      const [ua, ub, uc] = await Promise.all(
-        [a, b, c].map(
-          async u =>
-            (await ctx.http().get('/api/user/me').set(bearer(u.token))).body
-              .data.username,
-        ),
-      );
+      // Sequential: concurrent sign-ups may claim the base name in either order.
+      const usernames: string[] = [];
+      for (const u of [a, b, c]) {
+        usernames.push(
+          (await ctx.http().get('/api/user/me').set(bearer(u.token))).body.data
+            .username,
+        );
+      }
+      const [ua, ub, uc] = usernames;
       expect(ua).toBe('doc_hudson');
       expect(ub).toMatch(/^doc_hudson_\d{4}$/);
       expect(uc).toBe('racer');

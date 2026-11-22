@@ -7,6 +7,7 @@ import {
 import { FriendStatus } from '@prisma/client';
 import { NotificationService } from '../notification/notification.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { ProgressService } from '../progress/progress.service';
 import { PlayerSelect, PlayerSummary, toPlayer } from '../user/user.service';
 
 export type Relationship =
@@ -27,7 +28,21 @@ export class FriendService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationService,
+    private readonly progress: ProgressService,
   ) {}
+
+  /** Friend counts feed badges; recompute for both sides. */
+  private async refreshBoth(a: string, b: string) {
+    const [first, second] = await Promise.all([
+      this.progress.refresh(a),
+      this.progress.refresh(b),
+    ]);
+    const changed = [
+      ...(first.length ? [a] : []),
+      ...(second.length ? [b] : []),
+    ];
+    this.notifications.ping(changed);
+  }
 
   /** Friends plus pending requests in both directions. */
   async list(userId: string) {
@@ -128,6 +143,7 @@ export class FriendService {
       data: { status: FriendStatus.ACCEPTED },
       include: withPlayers,
     });
+    await this.refreshBoth(row.requesterId, row.addresseeId);
     const by = toPlayer(updated.addressee);
     await this.notifications.create({
       userId: row.requesterId,

@@ -172,12 +172,24 @@ describe('Races (e2e)', () => {
       'race:state',
       s => s.status === 'FINISHED',
     );
+    // Mashing to the end doesn't count: uncorrected mistakes are refused.
     const typo = 'x' + text.slice(1);
+    expect(
+      await emit(guestSocket, 'race:finish', {
+        raceId: race.id,
+        typedText: typo,
+      }),
+    ).toEqual({
+      ok: false,
+      error: 'Fix your mistakes before crossing the line',
+    });
+    // Fixed mistakes still cost accuracy.
     expect(
       (
         await emit(guestSocket, 'race:finish', {
           raceId: race.id,
-          typedText: typo,
+          typedText: text,
+          mistakes: 3,
         })
       ).ok,
     ).toBe(true);
@@ -195,21 +207,30 @@ describe('Races (e2e)', () => {
     expect(final.results[1].accuracy).toBeLessThan(100);
     expect(final.results[0].wpm).toBeGreaterThan(0);
 
-    // Winner gets the badge, both get race XP; leaderboard is public.
+    // Winner gets the badge, both get race XP.
     const winner = (
       await ctx.http().get('/api/user/me').set(bearer(host.token))
     ).body.data;
     expect(winner.UserAchievement.map(a => a.Badge.key)).toContain(
       'race_first_win',
     );
-    expect(winner.UserData.xp).toBe(20 + 50 + 100);
+    expect(winner.UserAchievement.map(a => a.Badge.key)).toContain(
+      'race_first_finish',
+    );
+    const badgeXp = winner.UserAchievement.reduce(
+      (sum: number, a: { Badge: { xp: number } }) => sum + a.Badge.xp,
+      0,
+    );
+    expect(winner.UserData.xp).toBe(20 + 50 + badgeXp);
 
-    const board = (await ctx.http().get('/api/race/leaderboard').expect(200))
-      .body.data;
-    expect(board.map(e => [e.displayName, e.wins, e.completedRaces])).toEqual([
-      ['Host', 1, 1],
-      ['Guest', 0, 1],
-    ]);
+    // The races page pulse shows the latest winner (public, no login).
+    const pulse = (await ctx.http().get('/api/race/pulse').expect(200)).body
+      .data;
+    expect(pulse.recent[0]).toMatchObject({
+      raceId: race.id,
+      racers: 2,
+      winner: { id: hostId, displayName: 'Host' },
+    });
 
     const history = (
       await ctx.http().get('/api/race/results/me').set(bearer(guest.token))
@@ -351,6 +372,19 @@ describe('Races (e2e)', () => {
       title: 'Race invitation',
       targetUrl: `/typing/race/${race.id}`,
     });
+  });
+
+  it('watching a race does not join it', async () => {
+    const host = await ctx.user({ name: 'Host' });
+    const visitor = await ctx.user({ name: 'Visitor' });
+    const race = await createRace(host);
+    const socket = await ctx.socket(visitor.token);
+    const watched = await emit<State>(socket, 'race:watch', {
+      raceId: race.id,
+    });
+    expect(watched.ok && watched.data.participants).toHaveLength(1);
+    const joined = await emit<State>(socket, 'race:join', { raceId: race.id });
+    expect(joined.ok && joined.data.participants).toHaveLength(2);
   });
 
   it('lists public races to guests without exposing private ones', async () => {
