@@ -48,6 +48,6 @@ export class JwtGuard implements CanActivate {
       return authHeader.slice('Bearer '.length);
     }
 
-    return request.cookies?.access_token ?? null;
+    return null;
   }
 }

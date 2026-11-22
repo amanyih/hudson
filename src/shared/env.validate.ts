@@ -24,25 +24,13 @@ class EnvironmentVariables {
   DATABASE_URL: string;
 
   @IsOptional()
-  JWT_SECRET?: string;
-
-  @IsOptional()
-  JWT_EXPIRES_IN?: string;
-
-  @IsOptional()
-  GOOGLE_CLIENT_ID?: string;
-
-  @IsOptional()
-  GOOGLE_CLIENT_SECRET?: string;
-
-  @IsOptional()
   BETTER_AUTH_JWT_ISSUER?: string;
 
   @IsOptional()
   BETTER_AUTH_JWT_AUDIENCE?: string;
 
-  @IsOptional()
-  BETTER_AUTH_JWKS_URL?: string;
+  @IsNotEmpty()
+  BETTER_AUTH_JWKS_URL: string;
 
   @IsOptional()
   CORS_ORIGINS?: string;

@@ -1,52 +1,13 @@
-import {
-  Injectable,
-  NotFoundException,
-  BadRequestException,
-} from '@nestjs/common';
-import { CreateUserDto } from './dto/create-user.dto';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { PrismaService } from '../prisma/prisma.service';
 import { PaginationDto } from '../shared/types/pagination.dto';
 import { User } from '@prisma/client';
 import { UserSelect } from './dto/user.response.dto';
-import { ErrorMessages } from '../shared/error-messages';
-import { GoogleProfile } from '../auth/strategy/google.profile.type';
-import { ConfigurationService } from '../configuration/configuration.service';
-import { UserDataService } from '../user-data/user-data.service';
-import { CreateUserDataDto } from '../user-data/dto/create-user-data.dto';
 
 @Injectable()
 export class UserService {
-  constructor(
-    private prisma: PrismaService,
-    private configurationService: ConfigurationService,
-    private userDataService: UserDataService,
-  ) {}
-
-  async create(createUserDto: CreateUserDto): Promise<User> {
-    const existingUser = await this.findByEmail(createUserDto.email);
-
-    if (existingUser) {
-      throw new BadRequestException(ErrorMessages.USER_ALREADY_EXISTS);
-    }
-
-    return this.prisma.$transaction(async tx => {
-      const user = await tx.user.create({
-        data: {
-          email: createUserDto.email,
-          passwordHash: createUserDto.password,
-          Config: {
-            create: {},
-          },
-          UserData: {
-            create: new CreateUserDataDto(),
-          },
-        },
-      });
-
-      return user;
-    });
-  }
+  constructor(private prisma: PrismaService) {}
 
   async findAll(pagination: PaginationDto): Promise<User[]> {
     const { page, limit } = pagination;
@@ -109,47 +70,6 @@ export class UserService {
       },
       select: UserSelect,
     });
-  }
-
-  async createUserFromGoogle(user: GoogleProfile): Promise<User> {
-    const existingUser = await this.findByEmail(user.emails[0].value);
-
-    const email = user.emails[0].value;
-    const verified = user.emails[0].verified;
-    const displayName = user.displayName;
-    const provider = user.provider;
-
-    if (existingUser) {
-      if (!existingUser.googleId) {
-        await this.prisma.user.update({
-          where: {
-            id: existingUser.id,
-          },
-          data: {
-            googleId: user.id,
-            verified,
-            provider,
-          },
-        });
-      }
-      return existingUser;
-    }
-
-    const newUser = await this.prisma.user.create({
-      data: {
-        email,
-        googleId: user.id,
-        verified,
-        provider,
-      },
-      select: UserSelect,
-    });
-
-    const userData = new CreateUserDataDto();
-
-    await this.configurationService.createDefaultConfigForUser(newUser.id);
-    await this.userDataService.create({ ...userData, displayName }, newUser.id);
-    return newUser;
   }
 
   async getMe(id: string): Promise<User> {

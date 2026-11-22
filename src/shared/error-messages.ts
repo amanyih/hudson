@@ -1,8 +1,4 @@
 export enum ErrorMessages {
-  //auth
-  USER_ALREADY_EXISTS = 'User Already Exists',
-  INVALID_CREDENTIALS = 'Invalid Credentials',
-
   //validation
   INVALID_EMAIL = 'Invalid Email',
   INVALID_PASSWORD = 'Invalid Password',
