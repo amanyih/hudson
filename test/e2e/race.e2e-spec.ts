@@ -401,6 +401,22 @@ describe('Races (e2e)', () => {
     ).body.data;
     expect(asHost).toHaveLength(2);
 
+    // Lobbies left waiting for hours drop off the list.
+    await ctx.prisma.race.update({
+      where: { id: open.id },
+      data: { createdAt: new Date(Date.now() - 3 * 60 * 60 * 1000) },
+    });
+    expect(
+      (await ctx.http().get('/api/race').expect(200)).body.data,
+    ).toHaveLength(0);
+    expect(
+      (await ctx.http().get('/api/race/pulse').expect(200)).body.data.open,
+    ).toBe(0);
+    await ctx.prisma.race.update({
+      where: { id: open.id },
+      data: { createdAt: new Date() },
+    });
+
     // A bad token on a public route is treated as a guest, not an error.
     const badToken = (
       await ctx.http().get('/api/race').set(bearer('nope')).expect(200)

@@ -21,6 +21,9 @@ import { CreateRaceDto, UpdateRaceDto } from './dto/create-race.dto';
 import { generateRaceName } from './race-name';
 import { RaceTextService } from './race-text.service';
 
+/** Lobbies nobody started within this long drop out of lists and counts. */
+const STALE_LOBBY_MS = 2 * 60 * 60 * 1000;
+
 /** Finishes arriving slightly after the deadline (network latency) count. */
 const DEADLINE_GRACE_MS = 2_000;
 
@@ -242,6 +245,10 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       where: {
         status: {
           in: [RaceStatus.WAITING, RaceStatus.COUNTDOWN, RaceStatus.RUNNING],
+        },
+        NOT: {
+          status: RaceStatus.WAITING,
+          createdAt: { lt: new Date(Date.now() - STALE_LOBBY_MS) },
         },
         // Never filter on an undefined user: Prisma would ignore the clause.
         OR: userId
@@ -781,7 +788,11 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
   async pulse() {
     const [open, racing, finished] = await Promise.all([
       this.prisma.race.count({
-        where: { isPublic: true, status: RaceStatus.WAITING },
+        where: {
+          isPublic: true,
+          status: RaceStatus.WAITING,
+          createdAt: { gte: new Date(Date.now() - STALE_LOBBY_MS) },
+        },
       }),
       this.prisma.race.count({
         where: {
