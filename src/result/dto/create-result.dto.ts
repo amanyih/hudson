@@ -14,7 +14,12 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
-import { LANGUAGES, MODE } from '../../shared/types/types.config';
+import {
+  LANGUAGES,
+  MODE,
+  PRACTICE_KINDS,
+  PracticeKind,
+} from '../../shared/types/types.config';
 import { IsStatMap, StatMap } from '../../shared/validators/stat-map';
 import { IsSubmodeForMode } from '../../shared/validators/submode';
 
@@ -90,6 +95,10 @@ export class CreateResultDto {
   @IsString()
   @IsIn(LANGUAGES)
   testLanguage: string;
+
+  @IsOptional()
+  @IsIn(PRACTICE_KINDS)
+  kind?: PracticeKind = 'free';
 
   @IsArray()
   @ArrayMaxSize(20000)

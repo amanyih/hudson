@@ -31,6 +31,7 @@ model User {
   UserAchievement UserAchievement[]
   KeyStats               UserKeyStat[]
   BigramStats            UserBigramStat[]
+  LessonProgress         UserLessonProgress[]
   FriendRequestsSent     Friendship[] @relation("FriendRequester")
   FriendRequestsReceived Friendship[] @relation("FriendAddressee")
 }
@@ -52,6 +53,20 @@ model UserKeyStat {
 }
 
 /// Running per-letter-pair totals, per language.
+/// Lessons: letters unlocked so far and each letter's recent speed/accuracy.
+model UserLessonProgress {
+  userId    String
+  language  String
+  unlocked  Int      @default(6)
+  /// letter → [speed wpm (moving average), accuracy 0–1, presses]
+  keys      Json     @default("{}")
+  updatedAt DateTime @default(now()) @updatedAt
+
+  User User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, language])
+}
+
 model UserBigramStat {
   userId       String
   language     String
@@ -111,6 +126,9 @@ model Result {
   keyStats        Json?
   /// bigram → [attempts, misses, latencySum, latencyCount]
   bigramStats     Json?
+  /// free | smart | drill | lesson | text. Only free and smart tests count
+  /// toward personal bests and the leaderboard.
+  kind            String   @default("free")
   attemptId       String?  @unique
   userId          String
   createdAt       DateTime @default(now())

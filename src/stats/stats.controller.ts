@@ -1,9 +1,11 @@
-import { Body, Controller, Get, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Post, Put, Query } from '@nestjs/common';
 import { User } from '@prisma/client';
 import { GetUser } from '../auth/decorator/get-user.decorator';
 import { Public } from '../auth/decorator/public.decorator';
+import { LessonProgressDto } from './dto/lesson-progress.dto';
 import { MergeStatsDto, StatsQueryDto } from './dto/stats-query.dto';
 import { KeyStatsService } from './key-stats.service';
+import { LessonService } from './lesson.service';
 import { StatsService } from './stats.service';
 
 @Controller('stats')
@@ -11,7 +13,25 @@ export class StatsController {
   constructor(
     private readonly stats: StatsService,
     private readonly keyStats: KeyStatsService,
+    private readonly lessons: LessonService,
   ) {}
+
+  /** Today's tests and minutes, plus the current daily streak. */
+  @Get('me/today')
+  today(@GetUser() user: User) {
+    return this.lessons.today(user.id);
+  }
+
+  /** Lesson progress in a language (unlocked is null before the first). */
+  @Get('me/lessons')
+  lessonProgress(@Query() q: StatsQueryDto, @GetUser() user: User) {
+    return this.lessons.get(user.id, q.language);
+  }
+
+  @Put('me/lessons')
+  saveLessonProgress(@Body() dto: LessonProgressDto, @GetUser() user: User) {
+    return this.lessons.save(user.id, dto);
+  }
 
   /** Site-wide numbers for the landing page. */
   @Public()

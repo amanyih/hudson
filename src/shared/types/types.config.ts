@@ -43,5 +43,17 @@ export const LANGUAGE_INFO: LanguageEntry[] = Array.from(
 export const LANGUAGES = LANGUAGE_INFO.map(l => l.id);
 export type Language = string;
 
+/** What kind of practice produced a result. */
+export const PRACTICE_KINDS = [
+  'free',
+  'smart',
+  'drill',
+  'lesson',
+  'text',
+] as const;
+export type PracticeKind = (typeof PRACTICE_KINDS)[number];
+/** Kinds that count toward personal bests and the leaderboard. */
+export const RANKED_KINDS: PracticeKind[] = ['free', 'smart'];
+
 export const TIME_SUBMODES = [15, 30, 60, 120] as const;
 export const WORD_SUBMODES = [25, 50, 100] as const;

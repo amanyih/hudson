@@ -753,6 +753,78 @@ describe('Hudson API (e2e)', () => {
       ]);
     });
 
+    it('drills and lessons are saved but never count as bests', async () => {
+      const user = await ctx.user();
+      const post = (body: Record<string, unknown>) =>
+        ctx
+          .http()
+          .post('/api/result')
+          .set(bearer(user.token))
+          .send(practiceResult(body));
+      await post({ wpm: 60, kind: 'smart' }).expect(201);
+      await post({ wpm: 150, kind: 'drill' }).expect(201);
+      await post({ wpm: 140, kind: 'lesson' }).expect(201);
+      await post({ wpm: 99, kind: 'cheat' }).expect(400);
+
+      const bests = (
+        await ctx.http().get('/api/result/me/bests').set(bearer(user.token))
+      ).body.data;
+      expect(bests.map(b => b.wpm)).toEqual([60]);
+      const me = (await ctx.http().get('/api/user/me').set(bearer(user.token)))
+        .body.data;
+      expect(me.UserData.personalBest).toBe(60);
+      const board = (
+        await ctx
+          .http()
+          .get('/api/result/leaderboard?mode=TIME&submode=30&language=english')
+      ).body.data;
+      expect(board.some(e => e.wpm >= 140)).toBe(false);
+
+      // All four count as practice today.
+      const today = (
+        await ctx.http().get('/api/stats/me/today').set(bearer(user.token))
+      ).body.data;
+      expect(today).toMatchObject({ tests: 3, streak: 1 });
+    });
+
+    it('stores lesson progress per language', async () => {
+      const user = await ctx.user();
+      const lessons = () =>
+        ctx
+          .http()
+          .get('/api/stats/me/lessons?language=spanish')
+          .set(bearer(user.token));
+      expect((await lessons()).body.data).toMatchObject({ unlocked: null });
+      await ctx
+        .http()
+        .put('/api/stats/me/lessons')
+        .set(bearer(user.token))
+        .send({
+          language: 'spanish',
+          unlocked: 7,
+          keys: { e: [41.5, 0.97, 60] },
+        })
+        .expect(200);
+      expect((await lessons()).body.data).toEqual({
+        language: 'spanish',
+        unlocked: 7,
+        keys: { e: [41.5, 0.97, 60] },
+      });
+      for (const bad of [
+        { language: 'spanish', unlocked: 0, keys: {} },
+        { language: 'spanish', unlocked: 7, keys: { ab: [1, 1, 1] } },
+        { language: 'spanish', unlocked: 7, keys: { a: [1, 2, 1] } },
+        { language: 'klingon', unlocked: 7, keys: {} },
+      ]) {
+        await ctx
+          .http()
+          .put('/api/stats/me/lessons')
+          .set(bearer(user.token))
+          .send(bad)
+          .expect(400);
+      }
+    });
+
     it('pushes a live notification when a badge is unlocked', async () => {
       const user = await ctx.user();
       const socket = io(`${ctx.url}/notifications`, {
