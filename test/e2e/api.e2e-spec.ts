@@ -645,6 +645,18 @@ describe('Hudson API (e2e)', () => {
         ['Fast', 120],
         ['Slow', 40],
       ]);
+      // Live landing metrics.
+      expect(stats).toMatchObject({
+        testsToday: 3,
+        wordsTyped: 90, // 3 × 150 characters ÷ 5
+        fastestToday: { displayName: 'Fast', wpm: 120 },
+        avgAccuracyToday: 96,
+        languages: 1,
+        live: { racing: 0, open: 0, racersOnline: 0 },
+      });
+      expect(stats.testsPerHour).toHaveLength(24);
+      expect(stats.testsPerHour[23]).toBe(3);
+      expect(stats.recentPbs.map(p => p.wpm)).toEqual([40, 120]);
     });
 
     it('returns personal bests per test configuration', async () => {

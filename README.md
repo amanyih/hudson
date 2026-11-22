@@ -1,6 +1,6 @@
 # Hudson
 
-The game API behind **Typing McQueen**: practice results, leaderboards, badges/XP,
+The game API behind **Keys** (live races are branded **Typing McQueen**): practice results, leaderboards, badges/XP,
 notifications, and real-time multiplayer races. NestJS 10 · Prisma · PostgreSQL ·
 Socket.IO.
 

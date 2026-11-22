@@ -9,5 +9,6 @@ import { RaceService } from './race.service';
   imports: [AuthModule],
   controllers: [RaceController],
   providers: [RaceService, RaceGateway, RaceTextService],
+  exports: [RaceService],
 })
 export class RaceModule {}
