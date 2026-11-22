@@ -9,3 +9,6 @@ coverage
 npm-debug.log*
 pnpm-debug.log*
 Dockerfile
+test
+README.md
+DEPLOYMENT.md

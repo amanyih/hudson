@@ -23,6 +23,7 @@ import { JwtGuard } from './auth/guard/jwt.guard';
 import { NotificationModule } from './notification/notification.module';
 import { ProgressModule } from './progress/progress.module';
 import { StatsModule } from './stats/stats.module';
+import { HealthController } from './health/health.controller';
 
 @Module({
   imports: [
@@ -50,7 +51,7 @@ import { StatsModule } from './stats/stats.module';
     RaceModule,
     NotificationModule,
   ],
-  controllers: [],
+  controllers: [HealthController],
   providers: [
     {
       provide: APP_INTERCEPTOR,

@@ -5,10 +5,6 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      tmcqueen_ref:
-        description: Compatible TMQueen ref for paired validation
-        required: false
 
 permissions:
   contents: read
@@ -39,40 +35,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # pnpm must exist before setup-node can cache its store.
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
           cache: pnpm
 
-      - run: corepack enable
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec prisma generate
-      - run: pnpm exec prisma migrate deploy
-        env:
-          DATABASE_URL: postgresql://tmcq:tmcq@localhost:5432/hudson?schema=public
-      - run: pnpm exec prisma db seed
-        env:
-          DATABASE_URL: postgresql://tmcq:tmcq@localhost:5432/hudson?schema=public
       - run: pnpm run lint
       - run: pnpm run typecheck
       - run: pnpm test --runInBand
+      # Uses test/e2e.env (hudson_test database on the service above).
+      - run: pnpm test:e2e
       - run: pnpm run build
       - run: docker build -f Dockerfile -t hudson-ci .
-
-  paired:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    if: github.event_name == 'workflow_dispatch' && inputs.tmcqueen_ref != ''
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          path: hudson
-      - uses: actions/checkout@v4
-        with:
-          repository: amanyih/tmcqueen
-          ref: ${{ inputs.tmcqueen_ref }}
-          path: tmcqueen
-          token: ${{ secrets.COMPANION_REPO_TOKEN }}
-      - run: |
-          echo "Hudson SHA: $(git -C hudson rev-parse HEAD)"
-          echo "TMQueen SHA: $(git -C tmcqueen rev-parse HEAD)"
