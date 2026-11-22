@@ -1,15 +1,17 @@
 import { Transform } from 'class-transformer';
 import { IsInt, IsOptional, IsString, Length, Max, Min } from 'class-validator';
 
-export class SearchUserDto {
-  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+export class InviteSearchDto {
+  @Transform(({ value }) =>
+    typeof value === 'string' ? value.trim().replace(/^@/, '') : value,
+  )
   @IsString()
-  @Length(1, 32)
-  q: string;
+  @Length(0, 32)
+  q: string = '';
 
   @IsOptional()
   @IsInt()
   @Min(1)
-  @Max(20)
-  limit: number = 10;
+  @Max(50)
+  limit: number = 20;
 }

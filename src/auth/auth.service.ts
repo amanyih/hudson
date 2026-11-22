@@ -10,6 +10,7 @@ import { errors as joseErrors, jwtVerify, JWTPayload } from 'jose';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthConfig, Config } from '../shared/types/config.type';
 import { UserSelect } from '../user/dto/user.response.dto';
+import { generateUsername } from '../user/username';
 import { JWKS, JwksResolver } from './jwks.provider';
 
 type BetterAuthPayload = JWTPayload & {
@@ -86,24 +87,25 @@ export class AuthService {
       return existing;
     }
 
-    try {
-      return await this.provision(payload);
-    } catch (error) {
-      // Concurrent first requests for the same user race on the unique
-      // constraint; the loser just reads what the winner created.
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2002'
-      ) {
+    // Concurrent first requests race on betterAuthSubject; a generated
+    // username can also collide. Retry, and let the loser read the winner.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.provision(payload);
+      } catch (error) {
+        if (
+          !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+          error.code !== 'P2002'
+        ) {
+          throw error;
+        }
         const user = await this.prisma.user.findUnique({
           where: { betterAuthSubject: subject },
           select: UserSelect,
         });
-        if (user) {
-          return user;
-        }
+        if (user) return user;
+        if (attempt >= 2) throw error;
       }
-      throw error;
     }
   }
 
@@ -132,9 +134,15 @@ export class AuthService {
         }
       }
 
+      const username = await generateUsername(
+        tx,
+        displayName,
+        email.split('@')[0],
+      );
       return tx.user.create({
         data: {
           email,
+          username,
           betterAuthSubject: subject,
           verified: emailVerified,
           provider: 'better-auth',

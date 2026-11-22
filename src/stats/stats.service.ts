@@ -9,6 +9,7 @@ export type PublicStats = {
   topWpm: number;
   podium: {
     userId: string;
+    username: string;
     displayName: string;
     avatar: string;
     wpm: number;
@@ -35,9 +36,11 @@ export class StatsService {
       this.prisma.$queryRaw<PublicStats['podium']>`
         SELECT best.* FROM (
           SELECT DISTINCT ON (r."userId") r."userId", r."wpm",
-            COALESCE(NULLIF(ud."displayName", ''), 'Anonymous') AS "displayName",
+            u."username",
+            COALESCE(NULLIF(ud."displayName", ''), u."username") AS "displayName",
             COALESCE(ud."avatar", '') AS "avatar"
           FROM "Result" r
+          JOIN "User" u ON u."id" = r."userId"
           LEFT JOIN "UserData" ud ON ud."userId" = r."userId"
           ORDER BY r."userId", r."wpm" DESC
         ) best

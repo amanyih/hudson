@@ -1,7 +1,41 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { FriendStatus, Prisma, User } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { User } from '@prisma/client';
 import { UserSelect } from './dto/user.response.dto';
+import { isValidUsername, normalizeUsername } from './username';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export type PlayerSummary = {
+  id: string;
+  username: string;
+  displayName: string;
+  avatar: string;
+};
+
+export const PlayerSelect = {
+  id: true,
+  username: true,
+  UserData: { select: { displayName: true, avatar: true } },
+} satisfies Prisma.UserSelect;
+
+export function toPlayer(user: {
+  id: string;
+  username: string;
+  UserData: { displayName: string; avatar: string } | null;
+}): PlayerSummary {
+  return {
+    id: user.id,
+    username: user.username,
+    displayName: user.UserData?.displayName || user.username,
+    avatar: user.UserData?.avatar || '',
+  };
+}
 
 @Injectable()
 export class UserService {
@@ -73,11 +107,15 @@ export class UserService {
     return user;
   }
 
-  async getPublicProfile(id: string) {
+  async getPublicProfile(handle: string) {
+    const where: Prisma.UserWhereUniqueInput = UUID.test(handle)
+      ? { id: handle }
+      : { username: normalizeUsername(handle) };
     const user = await this.prisma.user.findUnique({
-      where: { id },
+      where,
       select: {
         id: true,
+        username: true,
         createdAt: true,
         UserData: {
           select: {
@@ -108,24 +146,79 @@ export class UserService {
     return user;
   }
 
-  /** Case-insensitive display-name search, excluding the caller. */
-  search(q: string, limit: number, excludeUserId: string) {
-    return this.prisma.userData
-      .findMany({
-        where: {
-          displayName: { contains: q, mode: 'insensitive' },
-          userId: { not: excludeUserId },
-        },
-        select: { userId: true, displayName: true, avatar: true },
-        orderBy: { displayName: 'asc' },
-        take: limit,
-      })
-      .then(rows =>
-        rows.map(row => ({
-          id: row.userId,
-          displayName: row.displayName,
-          avatar: row.avatar,
-        })),
-      );
+  async usernameAvailable(raw: string, userId: string) {
+    const username = normalizeUsername(raw);
+    if (!isValidUsername(username)) {
+      return { username, valid: false, available: false };
+    }
+    const owner = await this.prisma.user.findUnique({
+      where: { username },
+      select: { id: true },
+    });
+    return {
+      username,
+      valid: true,
+      available: !owner || owner.id === userId,
+    };
+  }
+
+  async updateUsername(userId: string, raw: string) {
+    const username = normalizeUsername(raw);
+    if (!isValidUsername(username)) {
+      throw new BadRequestException('That username is not allowed');
+    }
+    try {
+      return await this.prisma.user.update({
+        where: { id: userId },
+        data: { username },
+        select: { id: true, username: true },
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException('That username is taken');
+      }
+      throw error;
+    }
+  }
+
+  async inviteSearch(userId: string, q: string, limit: number) {
+    const query = q.toLowerCase();
+    const friendships = await this.prisma.friendship.findMany({
+      where: {
+        status: FriendStatus.ACCEPTED,
+        OR: [{ requesterId: userId }, { addresseeId: userId }],
+      },
+      select: {
+        requester: { select: PlayerSelect },
+        addressee: { select: PlayerSelect },
+      },
+    });
+    const friends = friendships
+      .map(f => toPlayer(f.requester.id === userId ? f.addressee : f.requester))
+      .filter(
+        p =>
+          !query ||
+          p.username.startsWith(query) ||
+          p.displayName.toLowerCase().startsWith(query),
+      )
+      .sort((a, b) => a.username.localeCompare(b.username))
+      .slice(0, limit);
+
+    let exact: PlayerSummary | null = null;
+    const username = normalizeUsername(q);
+    if (
+      isValidUsername(username) &&
+      !friends.some(f => f.username === username)
+    ) {
+      const user = await this.prisma.user.findUnique({
+        where: { username },
+        select: PlayerSelect,
+      });
+      if (user && user.id !== userId) exact = toPlayer(user);
+    }
+    return { friends, exact };
   }
 }

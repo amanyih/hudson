@@ -10,6 +10,8 @@ datasource db {
 model User {
   id                String   @id @default(uuid())
   email             String   @unique
+  /// Public handle, lowercase [a-z0-9_]{3,20}. Generated on sign-up, editable.
+  username          String   @unique
   betterAuthSubject String?  @unique
   passwordHash      String?
   googleId          String?  @unique
@@ -27,6 +29,24 @@ model User {
   Race            Race[]
   Notification    Notification[]
   UserAchievement UserAchievement[]
+  FriendRequestsSent     Friendship[] @relation("FriendRequester")
+  FriendRequestsReceived Friendship[] @relation("FriendAddressee")
+}
+
+/// A friend request (PENDING) or friendship (ACCEPTED) between two users.
+model Friendship {
+  id          String       @id @default(uuid())
+  requesterId String
+  addresseeId String
+  status      FriendStatus @default(PENDING)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  requester User @relation("FriendRequester", fields: [requesterId], references: [id], onDelete: Cascade)
+  addressee User @relation("FriendAddressee", fields: [addresseeId], references: [id], onDelete: Cascade)
+
+  @@unique([requesterId, addresseeId])
+  @@index([addresseeId, status])
 }
 
 model Result {
@@ -196,6 +216,11 @@ enum NotificationType {
   INFO
   SUCCESS
   ALERT
+}
+
+enum FriendStatus {
+  PENDING
+  ACCEPTED
 }
 
 enum Mode {

@@ -23,7 +23,12 @@ import { RaceTextService } from './race-text.service';
 /** Finishes arriving slightly after the deadline (network latency) count. */
 const DEADLINE_GRACE_MS = 2_000;
 
-type Profile = { id: string; displayName: string; avatar: string };
+type Profile = {
+  id: string;
+  username: string;
+  displayName: string;
+  avatar: string;
+};
 
 export type RaceParticipantState = Profile & {
   position: number;
@@ -34,6 +39,7 @@ export type RaceParticipantState = Profile & {
 
 export type RaceResultState = {
   userId: string;
+  username: string;
   displayName: string;
   avatar: string;
   rank: number;
@@ -241,6 +247,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
         User: {
           select: {
             id: true,
+            username: true,
             UserData: { select: { displayName: true, avatar: true } },
           },
         },
@@ -262,6 +269,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       hasPunctuation: race.hasPunctuation,
       host: {
         id: race.User.id,
+        username: race.User.username,
         displayName: race.User.UserData?.displayName || 'Anonymous',
         avatar: race.User.UserData?.avatar || '',
       },
@@ -589,26 +597,29 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
     const rows = await this.prisma.$queryRaw<
       {
         userId: string;
+        username: string;
         displayName: string;
         avatar: string;
         wins: bigint;
         completedRaces: bigint;
       }[]
     >`
-      SELECT rr."userId",
-        COALESCE(NULLIF(ud."displayName", ''), 'Anonymous') AS "displayName",
+      SELECT rr."userId", u."username",
+        COALESCE(NULLIF(ud."displayName", ''), u."username") AS "displayName",
         COALESCE(ud."avatar", '') AS "avatar",
         COUNT(*) FILTER (WHERE rr."isWinner") AS "wins",
         COUNT(*) FILTER (WHERE rr."completionTime" IS NOT NULL) AS "completedRaces"
       FROM "RaceResult" rr
+      JOIN "User" u ON u."id" = rr."userId"
       LEFT JOIN "UserData" ud ON ud."userId" = rr."userId"
-      GROUP BY rr."userId", ud."displayName", ud."avatar"
+      GROUP BY rr."userId", u."username", ud."displayName", ud."avatar"
       ORDER BY "wins" DESC, "completedRaces" DESC, rr."userId" ASC
       LIMIT ${limit}
     `;
     return rows.map((row, index) => ({
       rank: index + 1,
       userId: row.userId,
+      username: row.username,
       displayName: row.displayName,
       avatar: row.avatar,
       wins: Number(row.wins),
@@ -711,17 +722,22 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   private async profiles(ids: string[]): Promise<Map<string, Profile>> {
-    const rows = await this.prisma.userData.findMany({
-      where: { userId: { in: ids } },
-      select: { userId: true, displayName: true, avatar: true },
+    const rows = await this.prisma.user.findMany({
+      where: { id: { in: ids } },
+      select: {
+        id: true,
+        username: true,
+        UserData: { select: { displayName: true, avatar: true } },
+      },
     });
     const map = new Map<string, Profile>();
     for (const id of ids) {
-      const row = rows.find(r => r.userId === id);
+      const row = rows.find(r => r.id === id);
       map.set(id, {
         id,
-        displayName: row?.displayName || 'Anonymous',
-        avatar: row?.avatar || '',
+        username: row?.username ?? '',
+        displayName: row?.UserData?.displayName || row?.username || 'Anonymous',
+        avatar: row?.UserData?.avatar || '',
       });
     }
     return map;
@@ -778,6 +794,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       serverTime: new Date().toISOString(),
       results: results.map(r => ({
         userId: r.userId,
+        username: profiles.get(r.userId)?.username ?? '',
         displayName: profiles.get(r.userId)?.displayName ?? 'Anonymous',
         avatar: profiles.get(r.userId)?.avatar ?? '',
         rank: r.rank,
