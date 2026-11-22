@@ -53,10 +53,11 @@ require `Authorization: Bearer <jwt>` unless marked public.
 | Area | Routes |
 |---|---|
 | Health | `GET /health` (public) |
-| Me | `GET /user/me`, `DELETE /user/me`, `GET /user/search?q=`, `GET /user/:id` (public profile) |
+| Me | `GET /user/me`, `DELETE /user/me`, `PATCH /user/me/username`, `GET /user/username-available?u=`, `GET /user/invite-search?q=` (friends + exact username only), `GET /user/:idOrUsername` (public profile) |
+| Friends | `GET /friend`, `GET /friend/with/:userId`, `POST /friend/request` `{ username }`, `POST /friend/:id/accept`, `DELETE /friend/:id` |
 | Profile & settings | `GET/PATCH /user-data/me`, `GET/PATCH/DELETE /configuration/me` |
 | Practice | `POST /result`, `GET /result/me`, `GET /result/me/bests`, `GET/DELETE /result/:id` (owner), `GET /result/leaderboard` (public) |
-| Races | `POST /race`, `GET /race`, `GET /race/:id`, `GET /race/:id/messages`, `DELETE /race/:id` (host cancels), `GET /race/results/me`, `GET /race/leaderboard` (public) |
+| Races | `POST /race` (all fields optional: generated name, 25 words, English, public), `GET /race` (public: public races; yours too when signed in), `GET /race/pulse` (public: live counts + latest winners), `GET /race/:id`, `PATCH /race/:id` (host, lobby settings), `POST /race/:id/invite`, `POST /race/:id/rematch`, `GET /race/:id/messages`, `DELETE /race/:id` (host cancels), `GET /race/results/me` |
 | Other | `GET /badge` (public), `GET /stats/public` (public), `GET /notification`, `GET /notification/unread-count`, `PATCH /notification/:id/read`, `PATCH /notification/read-all` |
 
 ### Sockets
@@ -64,20 +65,25 @@ require `Authorization: Bearer <jwt>` unless marked public.
 Connect with `io("<origin>/race", { transports: ["websocket"], auth: { token } })`.
 Every client event is validated and acknowledged with `{ ok, data | error }`.
 
-- Client → server: `race:join`, `race:leave`, `race:start`, `race:progress`
-  `{ raceId, position }`, `race:finish` `{ raceId, typedText }`, `race:message`.
+- Client → server: `race:watch` (subscribe without joining), `race:join`,
+  `race:leave`, `race:start`, `race:progress` `{ raceId, position }`,
+  `race:finish` `{ raceId, typedText, mistakes }`, `race:message`.
 - Server → room: `race:state` (full snapshot), `race:progress`, `race:message`.
 
 Races are server-authoritative: WAITING → COUNTDOWN → RUNNING → FINISHED (or
-CANCELLED). The server times every finish, scores the submitted text itself,
-rejects implausible speeds, skips racers who disconnect, and ends races at a
-deadline. `/notifications` pushes `notification:changed` to a user's open tabs.
+CANCELLED). The server times every finish, requires the submitted text to match
+exactly (racers fix every mistake; `mistakes` only lowers accuracy), rejects
+implausible speeds, skips racers who disconnect, and ends races at a deadline.
+Finishers get their place live; everyone is notified of where they placed.
+Lobbies nobody starts within two hours drop out of lists. `/notifications` pushes `notification:changed` to a user's open tabs.
 
 ## Architecture notes
 
 - **Stats, XP and badges** are derived from stored results by `ProgressService`, so
-  they can be recomputed at any time and never drift. Badge definitions live in
-  `src/badge/badge.definitions.ts` and are synced on boot.
+  they can be recomputed at any time and never drift. The 50+ badge definitions
+  and their rules live in `src/badge/badge.definitions.ts` and are synced on boot.
+- **Usernames** are generated on first sign-in (unique, lowercase) and can be
+  changed; invite search never lists strangers.
 - **Single instance:** race timers, live progress and presence are in memory. Run
   one Hudson instance, or add a shared Socket.IO adapter (e.g. Redis) before scaling
   out. In-flight races are recovered after a restart.
