@@ -8,18 +8,22 @@ export type DatabaseConfig = {
 
 export type AuthConfig = {
   jwt: {
-    secret: string;
-    expiresIn: string;
+    secret?: string;
+    expiresIn?: string;
+    issuer?: string;
+    audience?: string;
+    jwksUrl?: string;
   };
   google: {
-    clientId: string;
-    clientSecret: string;
+    clientId?: string;
+    clientSecret?: string;
   };
 };
 
 export type EnvConfig = {
   port: number;
   environment: string;
+  corsOrigins: string[];
 };
 
 export enum Config {

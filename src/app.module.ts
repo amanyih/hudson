@@ -15,6 +15,7 @@ import { RequestLoggerMiddleware } from './middleware/request.logger.middleware'
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ResponseInterceptor } from './interceptors/response.interceptor';
 import { JwtGuard } from './auth/guard/jwt.guard';
+import { NotificationModule } from './notification/notification.module';
 
 @Module({
   imports: [
@@ -33,6 +34,7 @@ import { JwtGuard } from './auth/guard/jwt.guard';
     ConfigurationModule,
     RaceModule,
     RaceResultModule,
+    NotificationModule,
   ],
   controllers: [],
   providers: [

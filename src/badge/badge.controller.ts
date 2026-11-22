@@ -1,4 +1,5 @@
 import {
+  ForbiddenException,
   Controller,
   Get,
   Post,
@@ -19,7 +20,8 @@ export class BadgeController {
 
   @Post()
   create(@Body() createBadgeDto: CreateBadgeDto) {
-    return this.badgeService.create(createBadgeDto);
+    void createBadgeDto;
+    throw new ForbiddenException('Badges are seeded by the server');
   }
 
   @Get()
@@ -34,11 +36,14 @@ export class BadgeController {
 
   @Patch(':id')
   update(@Param('id') id: string, @Body() updateBadgeDto: UpdateBadgeDto) {
-    return this.badgeService.update(id, updateBadgeDto);
+    void id;
+    void updateBadgeDto;
+    throw new ForbiddenException('Badges are seeded by the server');
   }
 
   @Delete(':id')
   remove(@Param('id') id: string) {
-    return this.badgeService.remove(id);
+    void id;
+    throw new ForbiddenException('Badges are seeded by the server');
   }
 }

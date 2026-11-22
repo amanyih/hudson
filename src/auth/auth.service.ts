@@ -1,4 +1,9 @@
-import { BadRequestException, Injectable, Req } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Req,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { AuthDto, AuthResponseDto } from './dto';
 import { PrismaService } from '../prisma/prisma.service';
 import * as argon2 from 'argon2';
@@ -10,9 +15,21 @@ import { ConfigService } from '@nestjs/config';
 import { AuthConfig, Config } from '../shared/types/config.type';
 import { GoogleProfile } from './strategy/google.profile.type';
 import { Response } from 'express';
+import { createRemoteJWKSet, jwtVerify, JWTPayload } from 'jose';
+import { UserSelect } from '../user/dto/user.response.dto';
+
+type BetterAuthPayload = JWTPayload & {
+  email?: string;
+  name?: string;
+  picture?: string;
+  image?: string;
+  emailVerified?: boolean;
+};
 
 @Injectable()
 export class AuthService {
+  private jwks?: ReturnType<typeof createRemoteJWKSet>;
+
   constructor(
     private prisma: PrismaService,
     private userService: UserService,
@@ -51,6 +68,10 @@ export class AuthService {
       throw new BadRequestException(ErrorMessages.INVALID_CREDENTIALS);
     }
 
+    if (!user.passwordHash) {
+      throw new BadRequestException(ErrorMessages.INVALID_CREDENTIALS);
+    }
+
     const valid = await argon2.verify(user.passwordHash, loginDto.password);
 
     if (!valid) {
@@ -81,6 +102,83 @@ export class AuthService {
       ),
       expires_in: this.configService.get<AuthConfig>(Config.AUTH).jwt.expiresIn,
     };
+  }
+
+  async verifyBetterAuthToken(token: string) {
+    const authConfig = this.configService.get<AuthConfig>(Config.AUTH);
+    const { jwksUrl, issuer, audience } = authConfig.jwt;
+
+    if (!jwksUrl) {
+      throw new UnauthorizedException('Better Auth JWKS URL is not configured');
+    }
+
+    if (!this.jwks) {
+      this.jwks = createRemoteJWKSet(new URL(jwksUrl));
+    }
+
+    const verified = await jwtVerify(token, this.jwks, {
+      issuer,
+      audience,
+    });
+    const payload = verified.payload as BetterAuthPayload;
+
+    if (!payload.sub) {
+      throw new UnauthorizedException(
+        'Authentication token is missing subject',
+      );
+    }
+
+    return this.findOrProvisionApplicationUser(payload);
+  }
+
+  private async findOrProvisionApplicationUser(payload: BetterAuthPayload) {
+    const subject = payload.sub;
+    const email = payload.email || `${subject}@better-auth.local`;
+    const displayName = payload.name || email.split('@')[0];
+    const avatar = payload.picture || payload.image || '';
+
+    return this.prisma.$transaction(async tx => {
+      const existingBySubject = await tx.user.findUnique({
+        where: { betterAuthSubject: subject },
+        select: UserSelect,
+      });
+
+      if (existingBySubject) {
+        return existingBySubject;
+      }
+
+      const existingByEmail = await tx.user.findUnique({
+        where: { email },
+        select: UserSelect,
+      });
+
+      if (existingByEmail) {
+        return tx.user.update({
+          where: { id: existingByEmail.id },
+          data: { betterAuthSubject: subject, verified: true },
+          select: UserSelect,
+        });
+      }
+
+      return tx.user.create({
+        data: {
+          email,
+          betterAuthSubject: subject,
+          verified: payload.emailVerified ?? true,
+          provider: 'better-auth',
+          UserData: {
+            create: {
+              displayName,
+              avatar,
+            },
+          },
+          Config: {
+            create: {},
+          },
+        },
+        select: UserSelect,
+      });
+    });
   }
 
   async googleLogin(@Req() req, res: Response): Promise<AuthResponseDto> {

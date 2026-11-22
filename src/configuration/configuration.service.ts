@@ -63,6 +63,20 @@ export class ConfigurationService {
     return config;
   }
 
+  async findMine(userId: string): Promise<Config> {
+    const config = await this.prisma.config.findFirst({
+      where: {
+        userId,
+      },
+    });
+
+    if (!config) {
+      return this.createDefaultConfigForUser(userId);
+    }
+
+    return config;
+  }
+
   async update(
     id: string,
     updateConfigurationDto: UpdateConfigurationDto,
@@ -77,6 +91,20 @@ export class ConfigurationService {
     });
 
     return config;
+  }
+
+  async updateMine(
+    userId: string,
+    updateConfigurationDto: UpdateConfigurationDto,
+  ): Promise<Config> {
+    const existing = await this.findMine(userId);
+
+    return this.prisma.config.update({
+      where: {
+        id: existing.id,
+      },
+      data: updateConfigurationDto,
+    });
   }
 
   async remove(id: string): Promise<Config> {
@@ -95,6 +123,21 @@ export class ConfigurationService {
     });
 
     return config;
+  }
+
+  async resetMine(userId: string): Promise<Config> {
+    const existing = await this.findMine(userId);
+    const newConfig = new CreateConfigurationDto();
+
+    return this.prisma.config.update({
+      where: {
+        id: existing.id,
+      },
+      data: {
+        ...newConfig,
+        userId,
+      },
+    });
   }
 
   async createDefaultConfigForUser(userId: string): Promise<Config> {

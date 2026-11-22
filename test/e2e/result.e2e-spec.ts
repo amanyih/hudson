@@ -42,7 +42,7 @@ describe('ResultController (e2e)', () => {
       password: 'password',
     };
 
-    const user = await request(app.getHttpServer())
+    await request(app.getHttpServer())
       .post('/api/auth/signup')
       .send(signupDto)
       .expect(201);
@@ -59,7 +59,6 @@ describe('ResultController (e2e)', () => {
       rawWpm: 50,
       testLanguage: 'en',
       submode: SUBMODE.FIFTEEN_SECONDS,
-      userId: user.body.id,
       wpm: 50,
     };
 

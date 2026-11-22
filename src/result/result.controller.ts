@@ -27,6 +27,23 @@ export class ResultController {
     return this.resultService.findAll(paginationDto);
   }
 
+  @Get('me')
+  findMine(@Query() paginationDto: PaginationDto, @GetUser() user: User) {
+    return this.resultService.findForUser(user.id, paginationDto);
+  }
+
+  @Get('leaderboard')
+  leaderboard(@Query() query: Record<string, string>) {
+    return this.resultService.getLeaderboard({
+      mode: query.mode,
+      submode: query.submode ? Number(query.submode) : undefined,
+      language: query.language,
+      punctuation: query.punctuation ? query.punctuation === 'true' : undefined,
+      numbers: query.numbers ? query.numbers === 'true' : undefined,
+      limit: query.limit ? Number(query.limit) : undefined,
+    });
+  }
+
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.resultService.findOne(id);

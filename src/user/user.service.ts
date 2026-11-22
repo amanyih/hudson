@@ -30,17 +30,22 @@ export class UserService {
       throw new BadRequestException(ErrorMessages.USER_ALREADY_EXISTS);
     }
 
-    const user = await this.prisma.user.create({
-      data: {
-        email: createUserDto.email,
-        passwordHash: createUserDto.password,
-      },
+    return this.prisma.$transaction(async tx => {
+      const user = await tx.user.create({
+        data: {
+          email: createUserDto.email,
+          passwordHash: createUserDto.password,
+          Config: {
+            create: {},
+          },
+          UserData: {
+            create: new CreateUserDataDto(),
+          },
+        },
+      });
+
+      return user;
     });
-
-    await this.configurationService.createDefaultConfigForUser(user.id);
-    await this.userDataService.create(new CreateUserDataDto(), user.id);
-
-    return user;
   }
 
   async findAll(pagination: PaginationDto): Promise<User[]> {
@@ -50,6 +55,7 @@ export class UserService {
     return this.prisma.user.findMany({
       take,
       skip,
+      select: UserSelect,
     });
   }
 
@@ -161,6 +167,51 @@ export class UserService {
             timeSpent: true,
             avatar: true,
             displayName: true,
+            personalBest: true,
+            completedTests: true,
+          },
+        },
+        UserAchievement: {
+          include: {
+            Badge: true,
+          },
+          orderBy: {
+            createdAt: 'desc',
+          },
+        },
+      },
+    });
+
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    return user;
+  }
+
+  async getPublicProfile(id: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        createdAt: true,
+        UserData: {
+          select: {
+            displayName: true,
+            avatar: true,
+            bio: true,
+            xp: true,
+            personalBest: true,
+            completedTests: true,
+            timeSpent: true,
+          },
+        },
+        UserAchievement: {
+          include: {
+            Badge: true,
+          },
+          orderBy: {
+            createdAt: 'desc',
           },
         },
       },

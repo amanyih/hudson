@@ -7,7 +7,4 @@ export class UpdateTypingProgress {
   wordIndex: number;
   @IsNumber()
   charIndex: number;
-
-  @IsString()
-  userId: string;
 }

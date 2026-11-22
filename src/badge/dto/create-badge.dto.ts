@@ -3,6 +3,9 @@ import { BADGETYPE } from '../../shared/types/types.config';
 
 export class CreateBadgeDto {
   @IsString()
+  key: string;
+
+  @IsString()
   name: string;
 
   @IsString()

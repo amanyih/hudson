@@ -1,21 +1,14 @@
-import { Type } from 'class-transformer';
 import {
-  IsArray,
   IsNotEmpty,
   IsNumber,
   IsOptional,
   IsUUID,
-  ValidateNested,
+  IsString,
 } from 'class-validator';
 
-export class ParticipantResultDto {
+export class EndRaceDto {
   @IsUUID()
-  @IsNotEmpty()
   raceId: string;
-
-  @IsUUID()
-  @IsNotEmpty()
-  userId: string;
 
   @IsOptional()
   @IsNumber()
@@ -28,14 +21,8 @@ export class ParticipantResultDto {
   @IsOptional()
   @IsNumber()
   accuracy?: number;
-}
 
-export class EndRaceDto {
-  @IsUUID()
-  raceId: string;
-
-  @IsArray()
-  @ValidateNested({ each: true })
-  @Type(() => ParticipantResultDto)
-  participants: ParticipantResultDto[];
+  @IsNotEmpty()
+  @IsString()
+  typedText: string;
 }

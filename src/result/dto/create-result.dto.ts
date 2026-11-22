@@ -6,10 +6,16 @@ import {
   Max,
   IsEnum,
   IsString,
+  IsOptional,
+  IsUUID,
 } from 'class-validator';
 import { MODE, SUBMODE } from '../../shared/types/types.config';
 
 export class CreateResultDto {
+  @IsOptional()
+  @IsUUID()
+  attemptId?: string;
+
   @IsNumber()
   @Min(0)
   wpm: number;

@@ -7,14 +7,15 @@ import * as cookieParser from 'cookie-parser';
 import { GlobalExceptionFilter } from './filters/global-exception.filter';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, {
-    cors: {
-      origin: ['http://localhost:3000'],
-      credentials: true,
-    },
-  });
+  const app = await NestFactory.create(AppModule);
   const configService = app.get(ConfigService);
-  const port = configService.get<EnvConfig>(Config.ENV).port;
+  const envConfig = configService.get<EnvConfig>(Config.ENV);
+  const port = envConfig.port;
+
+  app.enableCors({
+    origin: envConfig.corsOrigins,
+    credentials: true,
+  });
   app.setGlobalPrefix('api');
   app.useGlobalPipes(
     new ValidationPipe({

@@ -1,0 +1,78 @@
+name: Hudson CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tmcqueen_ref:
+        description: Compatible TMQueen ref for paired validation
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hudson-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: tmcq
+          POSTGRES_PASSWORD: tmcq
+          POSTGRES_DB: hudson
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tmcq -d hudson"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec prisma generate
+      - run: pnpm exec prisma migrate deploy
+        env:
+          DATABASE_URL: postgresql://tmcq:tmcq@localhost:5432/hudson?schema=public
+      - run: pnpm exec prisma db seed
+        env:
+          DATABASE_URL: postgresql://tmcq:tmcq@localhost:5432/hudson?schema=public
+      - run: pnpm run lint
+      - run: pnpm run typecheck
+      - run: pnpm test --runInBand
+      - run: pnpm run build
+      - run: docker build -f Dockerfile -t hudson-ci .
+
+  paired:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    if: github.event_name == 'workflow_dispatch' && inputs.tmcqueen_ref != ''
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: hudson
+      - uses: actions/checkout@v4
+        with:
+          repository: amanyih/tmcqueen
+          ref: ${{ inputs.tmcqueen_ref }}
+          path: tmcqueen
+          token: ${{ secrets.COMPANION_REPO_TOKEN }}
+      - run: |
+          echo "Hudson SHA: $(git -C hudson rev-parse HEAD)"
+          echo "TMQueen SHA: $(git -C tmcqueen rev-parse HEAD)"

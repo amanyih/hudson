@@ -10,5 +10,6 @@ import { GoogleStrategy } from './strategy/google.strategy';
   imports: [UserModule, JwtModule.register({})],
   controllers: [AuthController],
   providers: [AuthService, JwtStrategy, GoogleStrategy],
+  exports: [AuthService],
 })
 export class AuthModule {}

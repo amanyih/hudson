@@ -8,6 +8,7 @@ const createUserSelect = (): UserFields => {
   const userFields: UserFields = {
     id: true,
     email: true,
+    betterAuthSubject: false,
     passwordHash: false,
     createdAt: true,
     updatedAt: true,

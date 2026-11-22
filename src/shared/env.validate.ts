@@ -3,6 +3,7 @@ import {
   IsEnum,
   IsNotEmpty,
   IsNumber,
+  IsOptional,
   Max,
   Min,
   validateSync,
@@ -22,17 +23,29 @@ class EnvironmentVariables {
   @IsNotEmpty()
   DATABASE_URL: string;
 
-  @IsNotEmpty()
-  JWT_SECRET: string;
+  @IsOptional()
+  JWT_SECRET?: string;
 
-  @IsNotEmpty()
-  JWT_EXPIRES_IN: string;
+  @IsOptional()
+  JWT_EXPIRES_IN?: string;
 
-  @IsNotEmpty()
-  GOOGLE_CLIENT_ID: string;
+  @IsOptional()
+  GOOGLE_CLIENT_ID?: string;
 
-  @IsNotEmpty()
-  GOOGLE_CLIENT_SECRET: string;
+  @IsOptional()
+  GOOGLE_CLIENT_SECRET?: string;
+
+  @IsOptional()
+  BETTER_AUTH_JWT_ISSUER?: string;
+
+  @IsOptional()
+  BETTER_AUTH_JWT_AUDIENCE?: string;
+
+  @IsOptional()
+  BETTER_AUTH_JWKS_URL?: string;
+
+  @IsOptional()
+  CORS_ORIGINS?: string;
 }
 
 export function validate(config: Record<string, unknown>) {

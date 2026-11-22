@@ -4,7 +4,6 @@ import {
   Post,
   Body,
   Patch,
-  Param,
   Delete,
   Query,
 } from '@nestjs/common';
@@ -32,21 +31,24 @@ export class ConfigurationController {
     return this.configurationService.findAll(paginationDto);
   }
 
-  @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.configurationService.findOne(id);
+  @Get('me')
+  findMine(@GetUser() user: User) {
+    return this.configurationService.findMine(user.id);
   }
 
-  @Patch(':id')
+  @Patch('me')
   update(
-    @Param('id') id: string,
     @Body() updateConfigurationDto: UpdateConfigurationDto,
+    @GetUser() user: User,
   ) {
-    return this.configurationService.update(id, updateConfigurationDto);
+    return this.configurationService.updateMine(
+      user.id,
+      updateConfigurationDto,
+    );
   }
 
-  @Delete(':id')
-  remove(@Param('id') id: string) {
-    return this.configurationService.remove(id);
+  @Delete('me')
+  remove(@GetUser() user: User) {
+    return this.configurationService.resetMine(user.id);
   }
 }

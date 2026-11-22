@@ -1,6 +1,5 @@
 generator client {
   provider = "prisma-client-js"
-  output = "../node_modules/.prisma/client"
 }
 
 datasource db {
@@ -9,22 +8,25 @@ datasource db {
 }
 
 model User {
-  id           String    @id @default(uuid())
-  email        String    @unique
-  passwordHash String?
-  googleId     String?   @unique
-  provider     String?
-  verified     Boolean   @default(false)
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
-  badges       String[] @default([])
-  isPremium    Boolean @default(false)
+  id                String   @id @default(uuid())
+  email             String   @unique
+  betterAuthSubject String?  @unique
+  passwordHash      String?
+  googleId          String?  @unique
+  provider          String?
+  verified          Boolean  @default(false)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  badges            String[] @default([])
+  isPremium         Boolean  @default(false)
 
-  Result       Result[]
-  UserData     UserData?
-  Config       Config?
-  RaceResult RaceResult[]
-  Race Race[]
+  Result          Result[]
+  UserData        UserData?
+  Config          Config?
+  RaceResult      RaceResult[]
+  Race            Race[]
+  Notification    Notification[]
+  UserAchievement UserAchievement[]
 }
 
 model Result {
@@ -41,89 +43,129 @@ model Result {
   keySpacing      Float[]
   keyDuration     Float[]
   duration        Float
+  attemptId       String?  @unique
   userId          String
   createdAt       DateTime @default(now())
 
   User User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, mode, submode, testLanguage, punctuation, numbers])
+  @@index([createdAt])
 }
 
 model UserData {
   id             String  @id @default(uuid())
-  displayName  String @default("")
-  avatar       String @default("")
-  xp             Int @default(0)
+  displayName    String  @default("")
+  avatar         String  @default("")
+  xp             Int     @default(0)
   bio            String? @default("")
-  personalBest   Float @default(0)
-  completedTests Int @default(0)
-  timeSpent      Float @default(0)
+  personalBest   Float   @default(0)
+  completedTests Int     @default(0)
+  timeSpent      Float   @default(0)
   userId         String  @unique
-  User User @relation(fields: [userId], references: [id])
+  User           User    @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model Config {
   id     String @id @default(uuid())
-  theme  Theme @default(SYSTEM)
-  words  Int @default(25)
-  time   Int @default(60)
-  mode   Mode @default(TIME)
+  theme  Theme  @default(SYSTEM)
+  words  Int    @default(25)
+  time   Int    @default(60)
+  mode   Mode   @default(TIME)
   userId String @unique
-  User   User   @relation(fields: [userId], references: [id])
+  User   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model Badge {
-  id String @id @default(uuid())
-  name String
-  description String
-  icon String
-  xp Int
-  type  BadgeType
+  id              String            @id @default(uuid())
+  key             String            @unique
+  name            String
+  description     String
+  icon            String
+  xp              Int
+  type            BadgeType
+  UserAchievement UserAchievement[]
+}
+
+model UserAchievement {
+  id        String   @id @default(uuid())
+  userId    String
+  badgeId   String
+  createdAt DateTime @default(now())
+
+  User  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  Badge Badge @relation(fields: [badgeId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, badgeId])
 }
 
 model Race {
-  id String @id @default(uuid())
-  name String
-  description String?
-  subMode Int 
-  startTime DateTime
-  language String
-  hasNumbers Boolean @default(false)
-  hasPunctuation Boolean @default(false) 
-  isPublic Boolean @default(false)
-  participants String[]
-  invitedUsers String[]
-  chatMessages Message[] @relation("RaceMessages")
-  createdAt DateTime @default(now())
-  startedAt DateTime?
-  isFinished Boolean @default(false)
-  userId String
-
+  id             String     @id @default(uuid())
+  name           String
+  description    String?
+  subMode        Int
+  startTime      DateTime
+  language       String
+  text           String     @default("")
+  hasNumbers     Boolean    @default(false)
+  hasPunctuation Boolean    @default(false)
+  isPublic       Boolean    @default(false)
+  status         RaceStatus @default(WAITING)
+  participants   String[]
+  invitedUsers   String[]
+  chatMessages   Message[]  @relation("RaceMessages")
+  createdAt      DateTime   @default(now())
+  startedAt      DateTime?
+  isFinished     Boolean    @default(false)
+  userId         String
 
   RaceResult RaceResult[]
-  User User @relation(fields: [userId], references: [id])
+  User       User         @relation(fields: [userId], references: [id])
+
+  @@index([isPublic, status, createdAt])
+  @@index([userId])
 }
 
 model RaceResult {
-  id String @id @default(uuid())
-  raceId String
-  userId String
-  wordsTyped Int
+  id             String  @id @default(uuid())
+  raceId         String
+  userId         String
+  wordsTyped     Int
   completionTime Int?
-  accuracy Float
-  rank Int
-  isWinner Boolean @default(false)
+  accuracy       Float
+  rank           Int
+  isWinner       Boolean @default(false)
 
-  race Race @relation(fields: [raceId], references: [id], onDelete: Cascade)
-  participant    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  race        Race @relation(fields: [raceId], references: [id], onDelete: Cascade)
+  participant User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([raceId, userId])
+  @@index([userId, isWinner])
 }
 
 model Message {
-  id String @id @default(uuid())
-  content String
-  senderId String
-  raceId String
+  id        String   @id @default(uuid())
+  content   String
+  senderId  String
+  raceId    String
   createdAt DateTime @default(now())
 
-  race Race @relation("RaceMessages", fields: [raceId], references: [id])
+  race Race @relation("RaceMessages", fields: [raceId], references: [id], onDelete: Cascade)
+}
+
+model Notification {
+  id          String           @id @default(uuid())
+  userId      String
+  title       String
+  description String
+  type        NotificationType @default(INFO)
+  targetUrl   String?
+  readAt      DateTime?
+  createdAt   DateTime         @default(now())
+
+  User User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt, createdAt])
 }
 
 enum BadgeType {
@@ -137,6 +179,20 @@ enum Theme {
   LIGHT
   DARK
   SYSTEM
+}
+
+enum RaceStatus {
+  WAITING
+  COUNTDOWN
+  RUNNING
+  FINISHED
+  CANCELLED
+}
+
+enum NotificationType {
+  INFO
+  SUCCESS
+  ALERT
 }
 
 enum Mode {
