@@ -79,6 +79,13 @@ export class AuthService {
       select: UserSelect,
     });
     if (existing) {
+      if (payload.emailVerified === true && !existing.verified) {
+        return this.prisma.user.update({
+          where: { id: existing.id },
+          data: { verified: true },
+          select: UserSelect,
+        });
+      }
       return existing;
     }
 
