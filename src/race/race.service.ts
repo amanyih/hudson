@@ -11,6 +11,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { NotificationType, Prisma, Race, RaceStatus } from '@prisma/client';
 import { EventEmitter } from 'node:events';
+import { NotificationService } from '../notification/notification.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProgressService } from '../progress/progress.service';
 import { Config, RaceConfig } from '../shared/types/config.type';
@@ -101,6 +102,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
     private progressService: ProgressService,
     private text: RaceTextService,
     private config: ConfigService,
+    private notifications: NotificationService,
   ) {}
 
   private get raceConfig() {
@@ -214,6 +216,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       return race;
     });
 
+    this.notifications.ping(invitedUsers);
     return this.buildState(race);
   }
 
@@ -517,6 +520,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
    * that flips the status does the work.
    */
   async finalize(raceId: string): Promise<boolean> {
+    let participants: string[] = [];
     const done = await this.prisma.$transaction(async tx => {
       const { count } = await tx.race.updateMany({
         where: { id: raceId, status: RaceStatus.RUNNING },
@@ -525,6 +529,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       if (!count) return false;
 
       const race = await tx.race.findUniqueOrThrow({ where: { id: raceId } });
+      participants = race.participants;
       const finishers = await tx.raceResult.findMany({
         where: { raceId, completionTime: { not: null } },
         orderBy: [{ completionTime: 'asc' }, { id: 'asc' }],
@@ -568,6 +573,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
     if (done) {
       this.forget(raceId);
       this.events.emit('state', raceId);
+      this.notifications.ping(participants);
     }
     return done;
   }

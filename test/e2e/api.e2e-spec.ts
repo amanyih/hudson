@@ -1,3 +1,4 @@
+import { io } from 'socket.io-client';
 import { bearer, createTestContext, TestContext } from './helpers';
 
 const practiceResult = (overrides: Record<string, unknown> = {}) => ({
@@ -332,6 +333,91 @@ describe('Hudson API (e2e)', () => {
         .set(bearer(host.token))
         .expect(200);
       expect(await ctx.prisma.race.count()).toBe(0);
+    });
+  });
+
+  describe('stats, bests and live notifications', () => {
+    it('serves public site stats with a podium', async () => {
+      const fast = await ctx.user({ name: 'Fast' });
+      const slow = await ctx.user({ name: 'Slow' });
+      for (const [user, wpm] of [
+        [fast, 120],
+        [fast, 90],
+        [slow, 40],
+      ] as const) {
+        await ctx
+          .http()
+          .post('/api/result')
+          .set(bearer(user.token))
+          .send(practiceResult({ wpm, rawWpm: wpm }))
+          .expect(201);
+      }
+      const stats = (await ctx.http().get('/api/stats/public').expect(200)).body
+        .data;
+      expect(stats).toMatchObject({
+        racers: 2,
+        testsCompleted: 3,
+        topWpm: 120,
+      });
+      expect(stats.podium.map(p => [p.displayName, p.wpm])).toEqual([
+        ['Fast', 120],
+        ['Slow', 40],
+      ]);
+    });
+
+    it('returns personal bests per test configuration', async () => {
+      const user = await ctx.user();
+      for (const body of [
+        practiceResult({ wpm: 50 }),
+        practiceResult({ wpm: 70 }),
+        practiceResult({ wpm: 40, mode: 'WORDS', submode: 25 }),
+      ]) {
+        await ctx
+          .http()
+          .post('/api/result')
+          .set(bearer(user.token))
+          .send(body)
+          .expect(201);
+      }
+      const bests = (
+        await ctx
+          .http()
+          .get('/api/result/me/bests')
+          .set(bearer(user.token))
+          .expect(200)
+      ).body.data;
+      expect(bests.map(b => [b.mode, b.submode, b.wpm]).sort()).toEqual([
+        ['TIME', 30, 70],
+        ['WORDS', 25, 40],
+      ]);
+    });
+
+    it('pushes a live notification when a badge is unlocked', async () => {
+      const user = await ctx.user();
+      const socket = io(`${ctx.url}/notifications`, {
+        transports: ['websocket'],
+        auth: { token: user.token },
+        reconnection: false,
+        forceNew: true,
+      });
+      try {
+        await new Promise((resolve, reject) => {
+          socket.once('connect', () => resolve(undefined));
+          socket.once('connect_error', reject);
+        });
+        const pushed = new Promise(resolve =>
+          socket.once('notification:changed', () => resolve(undefined)),
+        );
+        await ctx
+          .http()
+          .post('/api/result')
+          .set(bearer(user.token))
+          .send(practiceResult())
+          .expect(201);
+        await pushed;
+      } finally {
+        socket.disconnect();
+      }
     });
   });
 });

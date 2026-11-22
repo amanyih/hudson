@@ -30,6 +30,12 @@ export class ResultController {
     return this.resultService.findForUser(user.id, paginationDto);
   }
 
+  /** Best WPM per test configuration (mode, length, language). */
+  @Get('me/bests')
+  myBests(@GetUser() user: User) {
+    return this.resultService.personalBests(user.id);
+  }
+
   @Public()
   @Get('leaderboard')
   leaderboard(@Query() query: LeaderboardQueryDto) {

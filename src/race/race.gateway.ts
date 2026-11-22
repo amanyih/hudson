@@ -17,6 +17,7 @@ import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import { Namespace, Socket } from 'socket.io';
 import { AuthService } from '../auth/auth.service';
+import { socketAuth } from '../auth/socket-auth';
 import {
   RaceFinishDto,
   RaceMessageDto,
@@ -69,20 +70,10 @@ export class RaceGateway implements OnGatewayInit, OnGatewayDisconnect {
   afterInit(namespace: Namespace) {
     // Authenticate before the connection is accepted, so no event can arrive
     // from an unauthenticated socket.
-    namespace.use(async (socket, next) => {
-      const header = socket.handshake.headers.authorization;
-      const token =
-        socket.handshake.auth?.token ??
-        (header?.startsWith('Bearer ') ? header.slice(7) : undefined);
-      if (!token) return next(new Error('Unauthorized'));
-      try {
-        const user = await this.auth.verifyBetterAuthToken(token);
-        const data: SocketData = { user: { id: user.id }, races: new Set() };
-        socket.data = data;
-        next();
-      } catch {
-        next(new Error('Unauthorized'));
-      }
+    namespace.use(socketAuth(this.auth));
+    namespace.use((socket, next) => {
+      socket.data.races = new Set<string>();
+      next();
     });
 
     this.races.events.on('state', raceId => void this.broadcastState(raceId));

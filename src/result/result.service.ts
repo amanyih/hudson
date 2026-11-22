@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma, Result } from '@prisma/client';
+import { NotificationService } from '../notification/notification.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProgressService } from '../progress/progress.service';
 import { PaginationDto } from '../shared/types/pagination.dto';
@@ -26,10 +27,11 @@ export class ResultService {
   constructor(
     private prisma: PrismaService,
     private progress: ProgressService,
+    private notifications: NotificationService,
   ) {}
 
   async create(dto: CreateResultDto, userId: string) {
-    return this.prisma.$transaction(async tx => {
+    const saved = await this.prisma.$transaction(async tx => {
       if (dto.attemptId) {
         const existing = await tx.result.findUnique({
           where: { attemptId: dto.attemptId },
@@ -46,6 +48,8 @@ export class ResultService {
       const newBadges = await this.progress.refreshWithin(tx, userId);
       return { ...result, newBadges };
     });
+    if (saved.newBadges.length) this.notifications.ping([userId]);
+    return saved;
   }
 
   findForUser(userId: string, { page, limit }: PaginationDto) {
@@ -55,6 +59,25 @@ export class ResultService {
       skip: page * limit,
       take: limit,
     });
+  }
+
+  personalBests(userId: string) {
+    return this.prisma.$queryRaw<
+      {
+        mode: string;
+        submode: number;
+        testLanguage: string;
+        wpm: number;
+        accuracy: number;
+        createdAt: Date;
+      }[]
+    >`
+      SELECT DISTINCT ON (r."mode", r."submode", r."testLanguage")
+        r."mode", r."submode", r."testLanguage", r."wpm", r."accuracy", r."createdAt"
+      FROM "Result" r
+      WHERE r."userId" = ${userId}
+      ORDER BY r."mode", r."submode", r."testLanguage", r."wpm" DESC, r."createdAt" ASC
+    `;
   }
 
   /** Each user's single best result for the given test configuration. */

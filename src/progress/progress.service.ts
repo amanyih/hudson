@@ -19,13 +19,15 @@ type Totals = {
   raceWins: number;
 };
 
-/** Badge key → rule. Keys match prisma/seed.ts. */
+/** Badge key → rule. Keys match src/badge/badge.definitions.ts. */
 const BADGE_RULES: Record<string, (t: Totals) => boolean> = {
   practice_50_wpm: t => t.bestWpm >= 50,
+  practice_100_wpm: t => t.bestWpm >= 100,
   practice_95_accuracy: t => t.hasAccurateTest,
   practice_10_tests: t => t.tests >= 10,
   practice_60_minutes: t => t.timeSpentMs >= 60 * 60 * 1000,
   race_first_win: t => t.raceWins >= 1,
+  race_5_wins: t => t.raceWins >= 5,
 };
 
 /**

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { EventEmitter } from 'node:events';
 import { NotificationType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -12,7 +13,15 @@ export type CreateNotificationInput = {
 
 @Injectable()
 export class NotificationService {
+  /** `changed` fires with user ids whose notifications changed. */
+  readonly events = new EventEmitter<{ changed: [userIds: string[]] }>();
+
   constructor(private readonly prisma: PrismaService) {}
+
+  /** Tell connected clients to refresh (call after the data is committed). */
+  ping(userIds: string[]) {
+    if (userIds.length) this.events.emit('changed', [...new Set(userIds)]);
+  }
 
   listForUser(userId: string, limit = 25) {
     return this.prisma.notification.findMany({
@@ -33,10 +42,10 @@ export class NotificationService {
     };
   }
 
-  create(input: CreateNotificationInput) {
-    return this.prisma.notification.create({
-      data: input,
-    });
+  async create(input: CreateNotificationInput) {
+    const notification = await this.prisma.notification.create({ data: input });
+    this.ping([input.userId]);
+    return notification;
   }
 
   markRead(id: string, userId: string) {
