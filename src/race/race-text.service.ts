@@ -1,12 +1,7 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Language } from '../shared/types/types.config';
-
-const FILES: Record<Language, string> = {
-  english: 'english_10k.json',
-  amharic: 'amharic.json',
-};
+import { Language, LANGUAGE_INFO } from '../shared/types/types.config';
 
 const PUNCTUATION = ['.', ',', '!', '?', ';', ':'];
 
@@ -23,7 +18,7 @@ export class RaceTextService implements OnModuleInit {
   private lists = new Map<Language, string[]>();
 
   onModuleInit() {
-    for (const [language, file] of Object.entries(FILES)) {
+    for (const { id: language, file } of LANGUAGE_INFO) {
       const raw = readFileSync(join(__dirname, 'words', file), 'utf8');
       const words = (JSON.parse(raw).words as string[])
         .map(w => w.trim())

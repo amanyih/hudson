@@ -1,3 +1,4 @@
+import { LANGUAGES } from '../shared/types/types.config';
 import { Injectable } from '@nestjs/common';
 import { RaceStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -147,7 +148,7 @@ export class StatsService {
       avgAccuracyToday: Math.round((today?.accuracy ?? 0) * 10) / 10,
       recentPbs: recentPbs.map(r => ({ ...r, at: r.at.toISOString() })),
       testsPerHour,
-      languages: Number(totals?.languages ?? 0),
+      languages: LANGUAGES.length,
       podium,
     };
     this.cache = { at: Date.now(), value };

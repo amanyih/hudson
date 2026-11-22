@@ -1,5 +1,6 @@
 import { io } from 'socket.io-client';
 import { bearer, createTestContext, TestContext } from './helpers';
+import { LANGUAGES } from '../../src/shared/types/types.config';
 
 const practiceResult = (overrides: Record<string, unknown> = {}) => ({
   wpm: 60,
@@ -651,7 +652,7 @@ describe('Hudson API (e2e)', () => {
         wordsTyped: 90, // 3 × 150 characters ÷ 5
         fastestToday: { displayName: 'Fast', wpm: 120 },
         avgAccuracyToday: 96,
-        languages: 1,
+        languages: LANGUAGES.length,
         live: { racing: 0, open: 0, racersOnline: 0 },
       });
       expect(stats.testsPerHour).toHaveLength(24);
