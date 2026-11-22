@@ -29,8 +29,42 @@ model User {
   Race            Race[]
   Notification    Notification[]
   UserAchievement UserAchievement[]
+  KeyStats               UserKeyStat[]
+  BigramStats            UserBigramStat[]
   FriendRequestsSent     Friendship[] @relation("FriendRequester")
   FriendRequestsReceived Friendship[] @relation("FriendAddressee")
+}
+
+/// Running per-key totals across all of a user's practice, per language.
+model UserKeyStat {
+  userId       String
+  language     String
+  key          String
+  attempts     Int      @default(0)
+  misses       Int      @default(0)
+  latencySum   Float    @default(0)
+  latencyCount Int      @default(0)
+  updatedAt    DateTime @default(now()) @updatedAt
+
+  User User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, language, key])
+}
+
+/// Running per-letter-pair totals, per language.
+model UserBigramStat {
+  userId       String
+  language     String
+  bigram       String
+  attempts     Int      @default(0)
+  misses       Int      @default(0)
+  latencySum   Float    @default(0)
+  latencyCount Int      @default(0)
+  updatedAt    DateTime @default(now()) @updatedAt
+
+  User User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, language, bigram])
 }
 
 /// A friend request (PENDING) or friendship (ACCEPTED) between two users.
@@ -73,6 +107,10 @@ model Result {
   wpmSeries       Float[]  @default([])
   rawSeries       Float[]  @default([])
   errorSeries     Int[]    @default([])
+  /// key → [attempts, misses, latencySum, latencyCount]
+  keyStats        Json?
+  /// bigram → [attempts, misses, latencySum, latencyCount]
+  bigramStats     Json?
   attemptId       String?  @unique
   userId          String
   createdAt       DateTime @default(now())

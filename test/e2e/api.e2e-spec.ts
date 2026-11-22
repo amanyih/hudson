@@ -659,6 +659,72 @@ describe('Hudson API (e2e)', () => {
       expect(stats.recentPbs.map(p => p.wpm)).toEqual([40, 120]);
     });
 
+    it('keeps running key and letter-pair stats for Smart practice', async () => {
+      const user = await ctx.user();
+      const post = (body: Record<string, unknown>) =>
+        ctx
+          .http()
+          .post('/api/result')
+          .set(bearer(user.token))
+          .send(practiceResult(body));
+      const first = (
+        await post({
+          keyStats: { a: [100, 2, 15000, 98], q: [20, 8, 6000, 12] },
+          bigramStats: { qu: [10, 4, 3000, 6] },
+        }).expect(201)
+      ).body.data;
+      await post({ keyStats: { a: [50, 1, 7000, 49] } }).expect(201);
+
+      const keys = (
+        await ctx.http().get('/api/stats/me/keys').set(bearer(user.token))
+      ).body.data;
+      expect(keys.find((k: { key: string }) => k.key === 'a')).toMatchObject({
+        attempts: 150,
+        misses: 3,
+        latencyCount: 147,
+      });
+
+      const weak = (
+        await ctx.http().get('/api/stats/me/weakness').set(bearer(user.token))
+      ).body.data;
+      expect(weak.keystrokes).toBe(170);
+      expect(weak.keys[0].key).toBe('q');
+      expect(weak.bigrams[0]).toMatchObject({ key: 'qu' });
+
+      // Deleting a result takes its counts back out.
+      await ctx
+        .http()
+        .delete(`/api/result/${first.id}`)
+        .set(bearer(user.token))
+        .expect(200);
+      const after = (
+        await ctx.http().get('/api/stats/me/keys').set(bearer(user.token))
+      ).body.data;
+      expect(after).toEqual([
+        expect.objectContaining({ key: 'a', attempts: 50, misses: 1 }),
+      ]);
+
+      // Guest stats merge in once after signing in.
+      const merged = (
+        await ctx
+          .http()
+          .post('/api/stats/me/merge')
+          .set(bearer(user.token))
+          .send({ language: 'english', keyStats: { z: [10, 5, 2000, 5] } })
+          .expect(201)
+      ).body.data;
+      expect(merged.keystrokes).toBe(60);
+
+      for (const bad of [
+        { keyStats: { a: [1, 2, 0, 0] } }, // more misses than attempts
+        { keyStats: { abc: [1, 0, 0, 0] } }, // not a single key
+        { keyStats: { a: [1, 0, 0] } },
+        { bigramStats: 'nope' },
+      ]) {
+        await post(bad).expect(400);
+      }
+    });
+
     it('returns personal bests per test configuration', async () => {
       const user = await ctx.user();
       for (const body of [

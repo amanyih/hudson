@@ -7,6 +7,8 @@ import { Prisma, Result } from '@prisma/client';
 import { NotificationService } from '../notification/notification.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProgressService } from '../progress/progress.service';
+import { StatMap } from '../shared/validators/stat-map';
+import { KeyStatsService } from '../stats/key-stats.service';
 import { PaginationDto } from '../shared/types/pagination.dto';
 import { CreateResultDto } from './dto/create-result.dto';
 import { LeaderboardQueryDto } from './dto/leaderboard-query.dto';
@@ -28,6 +30,7 @@ export class ResultService {
   constructor(
     private prisma: PrismaService,
     private progress: ProgressService,
+    private keyStats: KeyStatsService,
     private notifications: NotificationService,
   ) {}
 
@@ -45,14 +48,23 @@ export class ResultService {
         }
       }
 
-      const { charStats, ...fields } = dto;
+      const { charStats, keyStats, bigramStats, ...fields } = dto;
       const result = await tx.result.create({
         data: {
           ...fields,
           charStats: charStats ? { ...charStats } : undefined,
+          keyStats: keyStats ?? undefined,
+          bigramStats: bigramStats ?? undefined,
           userId,
         },
       });
+      await this.keyStats.apply(
+        tx,
+        userId,
+        dto.testLanguage,
+        keyStats,
+        bigramStats,
+      );
       const newBadges = await this.progress.refreshWithin(tx, userId);
       return { ...result, newBadges };
     });
@@ -131,9 +143,17 @@ export class ResultService {
   }
 
   async remove(id: string, userId: string) {
-    await this.findOwned(id, userId);
+    const result = await this.findOwned(id, userId);
     await this.prisma.$transaction(async tx => {
       await tx.result.delete({ where: { id } });
+      await this.keyStats.apply(
+        tx,
+        userId,
+        result.testLanguage,
+        result.keyStats as StatMap | null,
+        result.bigramStats as StatMap | null,
+        -1,
+      );
       await this.progress.refreshWithin(tx, userId);
     });
     return { deleted: true };
