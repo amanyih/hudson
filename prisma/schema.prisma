@@ -149,6 +149,8 @@ model Race {
   startedAt      DateTime?
   endsAt         DateTime?
   isFinished     Boolean    @default(false)
+  /// The follow-up race created from this one, if any.
+  rematchId      String?
   userId         String
 
   RaceResult RaceResult[]

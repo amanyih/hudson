@@ -32,9 +32,11 @@ export class RaceController {
     return this.raceService.create(payload, user.id);
   }
 
+  /** Public races for guests; signed-in users also see their private ones. */
+  @Public()
   @Get()
-  listOpen(@Query() pagination: PaginationDto, @GetUser() user: User) {
-    return this.raceService.listOpen(pagination, user.id);
+  listOpen(@Query() pagination: PaginationDto, @GetUser() user?: User) {
+    return this.raceService.listOpen(pagination, user?.id);
   }
 
   @Public()
@@ -56,6 +58,12 @@ export class RaceController {
   @Get(':id')
   findOne(@Param('id', ParseUUIDPipe) id: string, @GetUser() user: User) {
     return this.raceService.getState(id, user.id);
+  }
+
+  /** Same settings, same racers: a fresh lobby everyone in the room can join. */
+  @Post(':id/rematch')
+  rematch(@Param('id', ParseUUIDPipe) id: string, @GetUser() user: User) {
+    return this.raceService.rematch(id, user.id);
   }
 
   @Get(':id/messages')

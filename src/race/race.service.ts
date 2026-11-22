@@ -31,6 +31,8 @@ type Profile = {
 };
 
 export type RaceParticipantState = Profile & {
+  /** Finishing order (1 = first across the line), null while racing. */
+  place: number | null;
   position: number;
   wpm: number;
   finished: boolean;
@@ -68,6 +70,8 @@ export type RaceState = {
   endsAt: string | null;
   serverTime: string;
   results: RaceResultState[];
+  /** Set once someone starts a rematch of this race. */
+  rematchId: string | null;
   createdAt: string;
 };
 
@@ -229,19 +233,22 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
   /** Open races the user can see: public ones, ones they host or were invited to. */
   async listOpen(
     { page, limit }: PaginationDto,
-    userId: string,
+    userId?: string,
   ): Promise<RaceListItem[]> {
     const races = await this.prisma.race.findMany({
       where: {
         status: {
           in: [RaceStatus.WAITING, RaceStatus.COUNTDOWN, RaceStatus.RUNNING],
         },
-        OR: [
-          { isPublic: true },
-          { userId },
-          { invitedUsers: { has: userId } },
-          { participants: { has: userId } },
-        ],
+        // Never filter on an undefined user: Prisma would ignore the clause.
+        OR: userId
+          ? [
+              { isPublic: true },
+              { userId },
+              { invitedUsers: { has: userId } },
+              { participants: { has: userId } },
+            ]
+          : [{ isPublic: true }],
       },
       include: {
         User: {
@@ -575,6 +582,28 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       for (const userId of race.participants) {
         await this.progressService.refreshWithin(tx, userId);
       }
+
+      const total = race.participants.length;
+      const ordered = [...finishers.map(r => r.userId), ...dnf.map(r => r.id)];
+      await tx.notification.createMany({
+        data: ordered.map((userId, index) => {
+          const finished = index < finishers.length;
+          return {
+            userId,
+            title: !finished
+              ? 'Race over'
+              : index === 0
+                ? `You won "${race.name}"!`
+                : `You finished ${ordinal(index + 1)} of ${total}`,
+            description: finished
+              ? `"${race.name}" is over. See the full standings.`
+              : `"${race.name}" ended before you crossed the line.`,
+            type:
+              index === 0 ? NotificationType.SUCCESS : NotificationType.INFO,
+            targetUrl: `/typing/race/${raceId}`,
+          };
+        }),
+      });
       return true;
     });
 
@@ -589,6 +618,50 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
   private forget(raceId: string) {
     this.clearTimers(raceId);
     this.progress.delete(raceId);
+  }
+
+  /**
+   * Creates (once) a new lobby with the same settings and a fresh text,
+   * hosted by whoever asked, with the other racers invited. Everyone still in
+   * the old room sees `rematchId` in the next state and can jump across.
+   */
+  async rematch(raceId: string, userId: string): Promise<RaceState> {
+    const race = await this.findRace(raceId);
+    if (!race.participants.includes(userId)) {
+      throw new ForbiddenException('Only racers can start a rematch');
+    }
+    if (race.status !== RaceStatus.FINISHED) {
+      throw new BadRequestException('The race is not over yet');
+    }
+    if (race.rematchId) return this.snapshot(race.rematchId);
+
+    const created = await this.create(
+      {
+        name: race.name.endsWith('(rematch)')
+          ? race.name
+          : `${race.name.slice(0, 50)} (rematch)`,
+        description: race.description ?? undefined,
+        subMode: race.subMode,
+        language: race.language,
+        hasNumbers: race.hasNumbers,
+        hasPunctuation: race.hasPunctuation,
+        isPublic: race.isPublic,
+        invitedUsers: race.participants.filter(id => id !== userId),
+      },
+      userId,
+    );
+    // Only the first rematch request wins; later ones join that lobby.
+    const { count } = await this.prisma.race.updateMany({
+      where: { id: raceId, rematchId: null },
+      data: { rematchId: created.id },
+    });
+    if (!count) {
+      await this.prisma.race.delete({ where: { id: created.id } });
+      const winner = await this.findRace(raceId);
+      return this.snapshot(winner.rematchId!);
+    }
+    this.events.emit('state', raceId);
+    return created;
   }
 
   // ------------------------------------------------------------- history/chat
@@ -752,6 +825,13 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       ...new Set([race.userId, ...race.participants]),
     ]);
     const finished = new Map(results.map(r => [r.userId, r]));
+    // Finishing order is known as soon as people cross the line.
+    const place = new Map(
+      results
+        .filter(r => r.completionTime != null)
+        .sort((a, b) => a.completionTime - b.completionTime)
+        .map((r, index) => [r.userId, index + 1]),
+    );
     const progress = this.progress.get(race.id);
     const textLength = Array.from(race.text).length;
     const started =
@@ -779,6 +859,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
             : (progress?.get(id) ?? 0);
         return {
           ...profiles.get(id),
+          place: place.get(id) ?? null,
           position,
           wpm:
             result?.wpm ??
@@ -803,9 +884,19 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
         completionTime: r.completionTime,
         isWinner: r.isWinner,
       })),
+      rematchId: race.rematchId,
       createdAt: race.createdAt.toISOString(),
     };
   }
+}
+
+export function ordinal(n: number) {
+  const suffix =
+    n % 100 >= 11 && n % 100 <= 13
+      ? 'th'
+      : (({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] ??
+        'th');
+  return `${n}${suffix}`;
 }
 
 function round(value: number) {

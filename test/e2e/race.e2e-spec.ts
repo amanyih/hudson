@@ -13,7 +13,13 @@ type State = {
   status: string;
   text: string;
   host: { id: string };
-  participants: { id: string; finished: boolean; connected: boolean }[];
+  participants: {
+    id: string;
+    finished: boolean;
+    connected: boolean;
+    place: number | null;
+  }[];
+  rematchId: string | null;
   results: {
     userId: string;
     rank: number;
@@ -143,14 +149,15 @@ describe('Races (e2e)', () => {
     expect(partial.ok).toBe(false);
 
     await new Promise(r => setTimeout(r, 400)); // keep WPM human
-    expect(
-      (
-        await emit(hostSocket, 'race:finish', {
-          raceId: race.id,
-          typedText: text,
-        })
-      ).ok,
-    ).toBe(true);
+    const crossed = await emit<State>(hostSocket, 'race:finish', {
+      raceId: race.id,
+      typedText: text,
+    });
+    expect(crossed.ok).toBe(true);
+    // The finishing order is public as soon as someone crosses the line.
+    const placed = crossed.ok ? crossed.data.participants : [];
+    expect(placed.find(p => p.id === hostId)?.place).toBe(1);
+    expect(placed.find(p => p.id === guestId)?.place).toBeNull();
     const again = await emit(hostSocket, 'race:finish', {
       raceId: race.id,
       typedText: text,
@@ -211,6 +218,71 @@ describe('Races (e2e)', () => {
       rank: 2,
       race: { name: 'Piston Cup', racers: 2 },
     });
+
+    // Everyone is told where they placed.
+    const titles = async (user: TestUser) =>
+      (
+        await ctx.http().get('/api/notification').set(bearer(user.token))
+      ).body.data.map((n: { title: string }) => n.title);
+    expect(await titles(host)).toContain('You won "Piston Cup"!');
+    expect(await titles(guest)).toContain('You finished 2nd of 2');
+
+    // Rematch: one new lobby, however many racers ask for it.
+    const rematchState = waitFor<State>(
+      hostSocket,
+      'race:state',
+      s => !!s.rematchId,
+    );
+    const first = (
+      await ctx
+        .http()
+        .post(`/api/race/${race.id}/rematch`)
+        .set(bearer(guest.token))
+        .expect(201)
+    ).body.data;
+    expect(first).toMatchObject({
+      name: 'Piston Cup (rematch)',
+      status: 'WAITING',
+      subMode: 25,
+      invitedUsers: [hostId],
+    });
+    expect((await rematchState).rematchId).toBe(first.id);
+    const second = (
+      await ctx
+        .http()
+        .post(`/api/race/${race.id}/rematch`)
+        .set(bearer(host.token))
+        .expect(201)
+    ).body.data;
+    expect(second.id).toBe(first.id);
+    expect(await titles(host)).toContain('Race invitation');
+  });
+
+  it('lists public races to guests without exposing private ones', async () => {
+    const host = await ctx.user({ name: 'Host' });
+    const open = await createRace(host, { name: 'Open Cup' });
+    await createRace(host, { name: 'Secret Cup', isPublic: false });
+
+    const asGuest = (await ctx.http().get('/api/race').expect(200)).body.data;
+    expect(asGuest.map((r: { name: string }) => r.name)).toEqual(['Open Cup']);
+    expect(asGuest[0]).toMatchObject({ id: open.id, participantCount: 1 });
+
+    const asHost = (
+      await ctx.http().get('/api/race').set(bearer(host.token)).expect(200)
+    ).body.data;
+    expect(asHost).toHaveLength(2);
+
+    // A bad token on a public route is treated as a guest, not an error.
+    const badToken = (
+      await ctx.http().get('/api/race').set(bearer('nope')).expect(200)
+    ).body.data;
+    expect(badToken).toHaveLength(1);
+
+    await ctx
+      .http()
+      .post(`/api/race/${open.id}/rematch`)
+      .set(bearer(host.token))
+      .expect(400);
   });
 
   it('finishes without waiting for a racer who disconnected', async () => {

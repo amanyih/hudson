@@ -26,12 +26,18 @@ export class JwtGuard implements CanActivate {
       isPublic = this.reflector.get<boolean>(IS_PUBLIC_KEY, context.getClass());
     }
 
-    if (isPublic) {
-      return true;
-    }
-
     const request = context.switchToHttp().getRequest<Request>();
     const token = this.extractToken(request);
+
+    if (isPublic) {
+      // Public routes still recognise a signed-in caller when they can.
+      if (token) {
+        request.user = await this.authService
+          .verifyBetterAuthToken(token)
+          .catch(() => undefined);
+      }
+      return true;
+    }
 
     if (!token) {
       throw new UnauthorizedException('Missing authentication token');
