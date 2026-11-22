@@ -14,10 +14,11 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
-import { LANGUAGES, MODE, SUBMODE } from '../../shared/types/types.config';
+import { LANGUAGES, MODE } from '../../shared/types/types.config';
+import { IsSubmodeForMode } from '../../shared/validators/submode';
 
-/** One point per second; tests are at most 10 minutes. */
-const MAX_SECONDS = 600;
+/** One point per second; tests are at most an hour. */
+const MAX_SECONDS = 3660;
 
 export class CharStatsDto {
   @IsInt()
@@ -65,8 +66,9 @@ export class CreateResultDto {
   @IsEnum(MODE)
   mode: MODE;
 
-  @IsEnum(SUBMODE)
-  submode: SUBMODE;
+  /** Seconds (TIME) or words (WORDS); any length in range. */
+  @IsSubmodeForMode()
+  submode: number;
 
   @IsBoolean()
   punctuation: boolean;
@@ -79,7 +81,7 @@ export class CreateResultDto {
   testLanguage: string;
 
   @IsArray()
-  @ArrayMaxSize(5000)
+  @ArrayMaxSize(20000)
   @IsNumber({}, { each: true })
   keySpacing: number[];
 
@@ -89,10 +91,10 @@ export class CreateResultDto {
   @IsNumber({}, { each: true })
   keyDuration: number[] = [];
 
-  /** Milliseconds; at most 10 minutes. */
+  /** Milliseconds; up to an hour (plus a little slack). */
   @IsNumber()
   @Min(1)
-  @Max(10 * 60 * 1000)
+  @Max(61 * 60 * 1000)
   duration: number;
 
   @IsOptional()

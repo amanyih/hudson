@@ -240,18 +240,41 @@ describe('Hudson API (e2e)', () => {
       });
     });
 
+    it('accepts custom lengths, up to an hour', async () => {
+      const user = await ctx.user();
+      for (const custom of [
+        { mode: 'TIME', submode: 3600, duration: 3_600_000 },
+        { mode: 'WORDS', submode: 7 },
+      ]) {
+        await ctx
+          .http()
+          .post('/api/result')
+          .set(bearer(user.token))
+          .send(practiceResult(custom))
+          .expect(201);
+      }
+      await ctx
+        .http()
+        .patch('/api/configuration/me')
+        .set(bearer(user.token))
+        .send({ time: 600, words: 333 })
+        .expect(200);
+    });
+
     it('rejects invalid and implausible results', async () => {
       const user = await ctx.user();
       for (const bad of [
         { wpm: 900 },
         { accuracy: 101 },
-        { submode: 7 },
+        { submode: 2 },
+        { mode: 'WORDS', submode: 5000 },
+        { submode: 7.5 },
         { testLanguage: 'klingon' },
         { duration: 0 },
         { userId: 'someone-else' },
         { consistency: 120 },
         { errorSeries: [1, -1] },
-        { wpmSeries: Array(601).fill(1) },
+        { wpmSeries: Array(3661).fill(1) },
         { charStats: { correct: 1 } },
       ]) {
         await ctx
@@ -387,7 +410,7 @@ describe('Hudson API (e2e)', () => {
         .http()
         .patch('/api/configuration/me')
         .set(bearer(user.token))
-        .send({ time: 25 })
+        .send({ time: 3 })
         .expect(400);
     });
 

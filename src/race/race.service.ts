@@ -19,6 +19,7 @@ import { Language } from '../shared/types/types.config';
 import { PaginationDto } from '../shared/types/pagination.dto';
 import { CreateRaceDto, UpdateRaceDto } from './dto/create-race.dto';
 import { generateRaceName } from './race-name';
+import { compareFinishers, scoreFinish } from './race-scoring';
 import { RaceTextService } from './race-text.service';
 
 /** Lobbies nobody started within this long drop out of lists and counts. */
@@ -53,6 +54,8 @@ export type RaceResultState = {
   accuracy: number;
   completionTime: number | null;
   isWinner: boolean;
+  score: number;
+  mistakes: number;
 };
 
 export type RaceState = {
@@ -547,18 +550,12 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
     if (typed.length !== target.length) {
       throw new BadRequestException('Finish the whole text before submitting');
     }
-    // Mashing keys to the end isn't finishing: every mistake must be fixed.
-    if (typed.some((char, i) => char !== target[i])) {
-      throw new BadRequestException(
-        'Fix your mistakes before crossing the line',
-      );
-    }
-    const correct = target.length;
     const completionTime = Math.max(1, now - race.startTime.getTime());
-    const wpm = correct / 5 / (completionTime / 60_000);
-    if (wpm > this.raceConfig.maxWpm) {
+    const raw = typed.length / 5 / (completionTime / 60_000);
+    if (raw > this.raceConfig.maxWpm) {
       throw new BadRequestException('Result rejected as implausible');
     }
+    const result = scoreFinish(target, typed, mistakes, completionTime);
 
     try {
       await this.prisma.raceResult.create({
@@ -567,8 +564,10 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
           userId,
           completionTime,
           wordsTyped: race.subMode,
-          wpm: round(wpm),
-          accuracy: round((correct / (correct + mistakes)) * 100),
+          wpm: result.wpm,
+          accuracy: result.accuracy,
+          score: result.score,
+          mistakes,
           rank: 0,
         },
       });
@@ -583,7 +582,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
     }
 
     this.progressFor(raceId).set(userId, target.length);
-    this.events.emit('progress', raceId, userId, target.length, round(wpm));
+    this.events.emit('progress', raceId, userId, target.length, result.wpm);
     if (!(await this.finalizeIfDone(raceId))) {
       this.events.emit('state', raceId);
     }
@@ -660,10 +659,18 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
 
       const race = await tx.race.findUniqueOrThrow({ where: { id: raceId } });
       participants = race.participants;
-      const finishers = await tx.raceResult.findMany({
-        where: { raceId, completionTime: { not: null } },
-        orderBy: [{ completionTime: 'asc' }, { id: 'asc' }],
-      });
+      // The winner is decided by score, not by who crossed first.
+      const finishers = (
+        await tx.raceResult.findMany({
+          where: { raceId, completionTime: { not: null } },
+          orderBy: [{ completionTime: 'asc' }, { id: 'asc' }],
+        })
+      ).sort((a, b) =>
+        compareFinishers(
+          { ...a, completionTime: a.completionTime ?? 0 },
+          { ...b, completionTime: b.completionTime ?? 0 },
+        ),
+      );
       const finishedIds = new Set(finishers.map(r => r.userId));
       const textLength = Array.from(race.text).length;
       const elapsed = Math.max(1, Date.now() - race.startTime.getTime());
@@ -1022,6 +1029,8 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
         accuracy: r.accuracy,
         completionTime: r.completionTime,
         isWinner: r.isWinner,
+        score: r.score,
+        mistakes: r.mistakes,
       })),
       rematchId: race.rematchId,
       createdAt: race.createdAt.toISOString(),

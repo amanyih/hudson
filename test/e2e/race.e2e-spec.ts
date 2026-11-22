@@ -27,6 +27,8 @@ type State = {
     accuracy: number;
     completionTime: number | null;
     isWinner: boolean;
+    score: number;
+    mistakes: number;
   }[];
 };
 
@@ -104,7 +106,7 @@ describe('Races (e2e)', () => {
       .http()
       .post('/api/race')
       .set(bearer(host.token))
-      .send({ name: 'Bad', subMode: 30, language: 'english' })
+      .send({ name: 'Bad', subMode: 500, language: 'english' })
       .expect(400);
   });
 
@@ -172,23 +174,13 @@ describe('Races (e2e)', () => {
       'race:state',
       s => s.status === 'FINISHED',
     );
-    // Mashing to the end doesn't count: uncorrected mistakes are refused.
+    // Racers may leave mistakes behind; they cost accuracy (and score).
     const typo = 'x' + text.slice(1);
-    expect(
-      await emit(guestSocket, 'race:finish', {
-        raceId: race.id,
-        typedText: typo,
-      }),
-    ).toEqual({
-      ok: false,
-      error: 'Fix your mistakes before crossing the line',
-    });
-    // Fixed mistakes still cost accuracy.
     expect(
       (
         await emit(guestSocket, 'race:finish', {
           raceId: race.id,
-          typedText: text,
+          typedText: typo,
           mistakes: 3,
         })
       ).ok,
@@ -205,7 +197,9 @@ describe('Races (e2e)', () => {
       expect.objectContaining({ userId: guestId, rank: 2, isWinner: false }),
     ]);
     expect(final.results[1].accuracy).toBeLessThan(100);
+    expect(final.results[1].mistakes).toBe(3);
     expect(final.results[0].wpm).toBeGreaterThan(0);
+    expect(final.results[0].score).toBe(final.results[0].wpm);
 
     // Winner gets the badge, both get race XP.
     const winner = (
@@ -428,6 +422,50 @@ describe('Races (e2e)', () => {
       .post(`/api/race/${open.id}/rematch`)
       .set(bearer(host.token))
       .expect(400);
+  });
+
+  it('ranks by score: a fast but sloppy first finisher can lose', async () => {
+    const { host, guest, race, hostSocket, guestSocket } = await lobby();
+    const hostId = (
+      await ctx.http().get('/api/user/me').set(bearer(host.token))
+    ).body.data.id;
+    const running = await startAndRun(hostSocket, guestSocket, race.id);
+    const text = running.text;
+    const finished = waitFor<State>(
+      hostSocket,
+      'race:state',
+      s => s.status === 'FINISHED',
+    );
+    await new Promise(r => setTimeout(r, 300));
+    // Guest crosses first, but mashed: almost nothing is right.
+    const mashed = Array.from(text)
+      .map((c, i) => (i % 2 ? 'z' : c))
+      .join('');
+    expect(
+      (
+        await emit(guestSocket, 'race:finish', {
+          raceId: race.id,
+          typedText: mashed,
+          mistakes: 0,
+        })
+      ).ok,
+    ).toBe(true);
+    await new Promise(r => setTimeout(r, 400));
+    expect(
+      (
+        await emit(hostSocket, 'race:finish', {
+          raceId: race.id,
+          typedText: text,
+          mistakes: 2,
+        })
+      ).ok,
+    ).toBe(true);
+    const final = await finished;
+    expect(final.results[0]).toMatchObject({ userId: hostId, isWinner: true });
+    expect(final.results[1].score).toBeLessThan(final.results[0].score);
+    // Live finishing order still shows who crossed first.
+    expect(final.participants.find(p => p.id !== hostId)?.place).toBe(1);
+    void guest;
   });
 
   it('finishes without waiting for a racer who disconnected', async () => {

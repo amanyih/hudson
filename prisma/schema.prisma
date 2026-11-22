@@ -170,6 +170,10 @@ model RaceResult {
   completionTime Int?
   wpm            Float   @default(0)
   accuracy       Float
+  /// net WPM × accuracy² — decides the winner (see race-scoring.ts).
+  score          Float   @default(0)
+  /// Wrong keystrokes made during the race.
+  mistakes       Int     @default(0)
   rank           Int
   isWinner       Boolean @default(false)
 

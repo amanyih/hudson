@@ -8,7 +8,7 @@ import {
   Max,
   Min,
 } from 'class-validator';
-import { LANGUAGES, MODE, SUBMODE } from '../../shared/types/types.config';
+import { LANGUAGES, MODE } from '../../shared/types/types.config';
 
 const toBoolean = ({ value }: { value: unknown }) =>
   value === 'true' || value === true
@@ -22,8 +22,9 @@ export class LeaderboardQueryDto {
   mode: MODE = MODE.TIME;
 
   @IsInt()
-  @IsEnum(SUBMODE)
-  submode: SUBMODE = SUBMODE.THIRTY_SECONDS;
+  @Min(1)
+  @Max(3600)
+  submode: number = 30;
 
   @IsIn(LANGUAGES)
   language: string = 'english';

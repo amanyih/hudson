@@ -4,13 +4,17 @@ import {
   IsArray,
   IsBoolean,
   IsIn,
+  IsInt,
+  Max,
+  Min,
   IsOptional,
   IsString,
   IsUUID,
   Length,
   MaxLength,
 } from 'class-validator';
-import { LANGUAGES, WORD_SUBMODES } from '../../shared/types/types.config';
+import { LANGUAGES } from '../../shared/types/types.config';
+import { RACE_WORDS_RANGE } from '../../shared/validators/submode';
 
 const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
@@ -30,9 +34,11 @@ export class CreateRaceDto {
   @MaxLength(200)
   description?: string;
 
-  /** Number of words in the race text. */
+  /** Number of words in the race text (any length in range). */
   @IsOptional()
-  @IsIn(WORD_SUBMODES)
+  @IsInt()
+  @Min(RACE_WORDS_RANGE.min)
+  @Max(RACE_WORDS_RANGE.max)
   subMode: number = 25;
 
   @IsOptional()
@@ -73,7 +79,9 @@ export class UpdateRaceDto {
   description?: string;
 
   @IsOptional()
-  @IsIn(WORD_SUBMODES)
+  @IsInt()
+  @Min(RACE_WORDS_RANGE.min)
+  @Max(RACE_WORDS_RANGE.max)
   subMode?: number;
 
   @IsOptional()
