@@ -126,7 +126,7 @@ model Result {
   keyStats        Json?
   /// bigram → [attempts, misses, latencySum, latencyCount]
   bigramStats     Json?
-  /// free | smart | drill | lesson | text. Only free and smart tests count
+  /// free | adaptive | drill | lesson | text. Only free and adaptive tests count
   /// toward personal bests and the leaderboard.
   kind            String   @default("free")
   attemptId       String?  @unique

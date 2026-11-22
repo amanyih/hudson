@@ -105,8 +105,8 @@ export class ProgressService {
       >`
         SELECT
           COUNT(*) AS "tests",
-          MAX("wpm") FILTER (WHERE "kind" IN ('free', 'smart')) AS "bestWpm",
-          MAX("burst") FILTER (WHERE "kind" IN ('free', 'smart')) AS "bestBurst",
+          MAX("wpm") FILTER (WHERE "kind" IN ('free', 'adaptive')) AS "bestWpm",
+          MAX("burst") FILTER (WHERE "kind" IN ('free', 'adaptive')) AS "bestBurst",
           SUM("duration") AS "timeSpentMs",
           COUNT(*) FILTER (WHERE "accuracy" >= 95) AS "accurate95",
           COUNT(*) FILTER (WHERE "accuracy" >= 98) AS "accurate98",

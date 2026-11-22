@@ -761,7 +761,7 @@ describe('Hudson API (e2e)', () => {
           .post('/api/result')
           .set(bearer(user.token))
           .send(practiceResult(body));
-      await post({ wpm: 60, kind: 'smart' }).expect(201);
+      await post({ wpm: 60, kind: 'adaptive' }).expect(201);
       await post({ wpm: 150, kind: 'drill' }).expect(201);
       await post({ wpm: 140, kind: 'lesson' }).expect(201);
       await post({ wpm: 99, kind: 'cheat' }).expect(400);

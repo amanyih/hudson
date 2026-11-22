@@ -95,7 +95,7 @@ export class ResultService {
       SELECT DISTINCT ON (r."mode", r."submode", r."testLanguage")
         r."mode", r."submode", r."testLanguage", r."wpm", r."accuracy", r."createdAt"
       FROM "Result" r
-      WHERE r."userId" = ${userId} AND r."kind" IN ('free', 'smart')
+      WHERE r."userId" = ${userId} AND r."kind" IN ('free', 'adaptive')
       ORDER BY r."mode", r."submode", r."testLanguage", r."wpm" DESC, r."createdAt" ASC
     `;
   }
@@ -106,7 +106,7 @@ export class ResultService {
       Prisma.sql`r."mode" = ${q.mode}`,
       Prisma.sql`r."submode" = ${q.submode}`,
       Prisma.sql`r."testLanguage" = ${q.language}`,
-      Prisma.sql`r."kind" IN ('free', 'smart')`,
+      Prisma.sql`r."kind" IN ('free', 'adaptive')`,
     ];
     if (q.punctuation !== undefined) {
       filters.push(Prisma.sql`r."punctuation" = ${q.punctuation}`);
