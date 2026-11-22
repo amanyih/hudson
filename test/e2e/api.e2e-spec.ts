@@ -853,4 +853,132 @@ describe('Hudson API (e2e)', () => {
       }
     });
   });
+
+  describe('profile dashboard and history', () => {
+    it('summarises practice, keys and races, privately and by @username', async () => {
+      const user = await ctx.user();
+      const post = (body: Record<string, unknown>) =>
+        ctx
+          .http()
+          .post('/api/result')
+          .set(bearer(user.token))
+          .send(practiceResult(body))
+          .expect(201);
+      await post({
+        wpm: 50,
+        accuracy: 90,
+        keyStats: { q: [20, 8, 6000, 12], a: [100, 1, 15000, 99] },
+      });
+      await post({ wpm: 70, accuracy: 98, kind: 'adaptive' });
+      await post({
+        wpm: 120,
+        accuracy: 99,
+        kind: 'drill',
+        mode: 'WORDS',
+        submode: 30,
+      });
+      await post({ wpm: 40, accuracy: 95, testLanguage: 'spanish' });
+
+      const me = (
+        await ctx
+          .http()
+          .get('/api/dashboard/me?range=7d&tz=120')
+          .set(bearer(user.token))
+          .expect(200)
+      ).body.data;
+      expect(me.kpis).toMatchObject({
+        tests: 4,
+        avgWpm: 70,
+        bestWpm: 70, // drills don't count as bests
+        currentStreak: 1,
+        activeDays: 1,
+      });
+      expect(me.trend).toHaveLength(1);
+      expect(me.trend[0].tests).toBe(4);
+      expect(me.calendar).toHaveLength(1);
+      expect(me.hours.reduce((n, h) => n + h.tests, 0)).toBe(4);
+      expect(me.breakdowns.byLanguage[0]).toMatchObject({
+        language: 'english',
+        tests: 3,
+      });
+      expect(me.breakdowns.byKind.map(k => k.kind).sort()).toEqual([
+        'adaptive',
+        'drill',
+        'free',
+      ]);
+      expect(me.keys.language).toBe('english');
+      expect(me.keys.weakness[0].key).toBe('q');
+      expect(me.races).toMatchObject({ entered: 0, wins: 0 });
+
+      // Filters narrow everything but the activity calendar.
+      const ranked = (
+        await ctx
+          .http()
+          .get('/api/dashboard/me?kind=ranked&language=english')
+          .set(bearer(user.token))
+      ).body.data;
+      expect(ranked.kpis.tests).toBe(2);
+      expect(ranked.calendar[0].tests).toBe(4);
+
+      // History: sort, filter and paginate.
+      const history = (
+        await ctx
+          .http()
+          .get('/api/dashboard/me/history?sort=wpm&order=desc&limit=2')
+          .set(bearer(user.token))
+          .expect(200)
+      ).body.data;
+      expect(history.total).toBe(4);
+      expect(history.items.map(r => r.wpm)).toEqual([120, 70]);
+      const page2 = (
+        await ctx
+          .http()
+          .get('/api/dashboard/me/history?sort=wpm&order=desc&limit=2&page=1')
+          .set(bearer(user.token))
+      ).body.data;
+      expect(page2.items.map(r => r.wpm)).toEqual([50, 40]);
+      const drills = (
+        await ctx
+          .http()
+          .get('/api/dashboard/me/history?kind=drill')
+          .set(bearer(user.token))
+      ).body.data;
+      expect(drills.items).toEqual([
+        expect.objectContaining({ kind: 'drill', submode: 30 }),
+      ]);
+      await ctx
+        .http()
+        .get('/api/dashboard/me/history?sort=nope')
+        .set(bearer(user.token))
+        .expect(400);
+
+      // The same data is public by @username (no login), races included.
+      const { username } = (
+        await ctx.http().get('/api/user/me').set(bearer(user.token))
+      ).body.data;
+      const pub = (
+        await ctx
+          .http()
+          .get(`/api/dashboard/user/@${username}?range=all`)
+          .expect(200)
+      ).body.data;
+      expect(pub.kpis.tests).toBe(4);
+      const pubHistory = (
+        await ctx
+          .http()
+          .get(`/api/dashboard/user/${username}/history`)
+          .expect(200)
+      ).body.data;
+      expect(pubHistory.total).toBe(4);
+      const pubRaces = (
+        await ctx
+          .http()
+          .get(`/api/dashboard/user/${username}/races`)
+          .expect(200)
+      ).body.data;
+      expect(pubRaces).toMatchObject({ items: [], total: 0 });
+      await ctx.http().get('/api/dashboard/user/nobody_here_123').expect(404);
+      await ctx.http().get('/api/dashboard/me').expect(401);
+    });
+  });
 });

@@ -23,6 +23,7 @@ import { JwtGuard } from './auth/guard/jwt.guard';
 import { NotificationModule } from './notification/notification.module';
 import { ProgressModule } from './progress/progress.module';
 import { StatsModule } from './stats/stats.module';
+import { DashboardModule } from './dashboard/dashboard.module';
 import { HealthController } from './health/health.controller';
 import { FriendModule } from './friend/friend.module';
 
@@ -48,6 +49,7 @@ import { FriendModule } from './friend/friend.module';
     BadgeModule,
     ProgressModule,
     StatsModule,
+    DashboardModule,
     ConfigurationModule,
     RaceModule,
     NotificationModule,

@@ -875,6 +875,15 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
     }));
   }
 
+  /** A racer changed their name or avatar: refresh lobbies they wait in. */
+  async racerUpdated(userId: string) {
+    const lobbies = await this.prisma.race.findMany({
+      where: { status: 'WAITING', participants: { has: userId } },
+      select: { id: true },
+    });
+    for (const { id } of lobbies) this.events.emit('state', id);
+  }
+
   async messages(raceId: string, userId: string) {
     await this.findVisible(raceId, userId);
     const messages = await this.prisma.message.findMany({
