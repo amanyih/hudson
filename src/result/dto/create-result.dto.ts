@@ -45,6 +45,11 @@ export class CharStatsDto {
 }
 
 export class CreateResultDto {
+  /** Saved to be shared (the only way a guest can save a result). */
+  @IsOptional()
+  @IsBoolean()
+  shared?: boolean;
+
   /** Per-key counts for this test (feeds Smart practice). */
   @IsOptional()
   @IsStatMap(200, 1)

@@ -36,7 +36,11 @@ export class ResultService {
     private notifications: NotificationService,
   ) {}
 
-  async create(dto: CreateResultDto, userId: string) {
+  async create(
+    dto: CreateResultDto,
+    userId: string,
+    { guest = false }: { guest?: boolean } = {},
+  ) {
     const saved = await this.prisma.$transaction(async tx => {
       if (dto.attemptId) {
         const existing = await tx.result.findUnique({
@@ -60,6 +64,9 @@ export class ResultService {
           userId,
         },
       });
+      // A guest's key stats stay in their browser until they sign up (and are
+      // merged then), and guests have no progress: only the result is kept.
+      if (guest) return { ...result, newBadges: [] };
       await this.keyStats.apply(
         tx,
         userId,
@@ -109,6 +116,8 @@ export class ResultService {
       Prisma.sql`r."submode" = ${q.submode}`,
       Prisma.sql`r."testLanguage" = ${q.language}`,
       Prisma.sql`r."kind" IN ('free', 'adaptive')`,
+      // Guests' (shared) results aren't ranked.
+      Prisma.sql`r."userId" NOT IN (SELECT "id" FROM "User" WHERE "isGuest")`,
     ];
     if (q.punctuation !== undefined) {
       filters.push(Prisma.sql`r."punctuation" = ${q.punctuation}`);
@@ -190,6 +199,63 @@ export class ResultService {
       median: summary.median === null ? null : Math.round(summary.median),
       top: summary.top,
       me,
+    };
+  }
+
+  async share(id: string, userId: string) {
+    await this.findOwned(id, userId);
+    await this.prisma.result.update({ where: { id }, data: { shared: true } });
+    return { id, shared: true };
+  }
+
+  /**
+   * A shared result for anyone with the link: the result, who typed it and
+   * whether it's their best for that test.
+   */
+  async findShared(id: string) {
+    const result = await this.prisma.result.findUnique({
+      where: { id },
+      include: {
+        User: {
+          select: {
+            username: true,
+            isGuest: true,
+            UserData: { select: { displayName: true, avatar: true } },
+          },
+        },
+      },
+    });
+    if (!result || !result.shared) {
+      throw new NotFoundException('Result not found');
+    }
+    const faster = await this.prisma.result.count({
+      where: {
+        userId: result.userId,
+        id: { not: id },
+        mode: result.mode,
+        submode: result.submode,
+        testLanguage: result.testLanguage,
+        punctuation: result.punctuation,
+        numbers: result.numbers,
+        wpm: { gte: result.wpm },
+      },
+    });
+    // Everything about the test; nothing that identifies the account beyond
+    // its public name.
+    const { User: owner, ...rest } = result;
+    const shared: Partial<typeof rest> = { ...rest };
+    delete shared.userId;
+    delete shared.attemptId;
+    return {
+      ...shared,
+      best: faster === 0,
+      by: {
+        displayName:
+          owner.UserData?.displayName || owner.username || 'A typist',
+        username: owner.isGuest ? null : owner.username,
+        avatar: owner.UserData?.avatar ?? '',
+        guest: owner.isGuest,
+      },
     };
   }
 

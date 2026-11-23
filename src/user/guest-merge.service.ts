@@ -5,7 +5,7 @@ import { ProgressService } from '../progress/progress.service';
 
 /**
  * Moves a guest's racing (results, hosted races, seats, chat and
- * notifications) onto the account they just created or signed in to, then
+ * notifications) and the practice results they shared onto the account they just created or signed in to, then
  * removes the guest.
  */
 @Injectable()
@@ -36,6 +36,10 @@ export class GuestMergeService {
         where: { userId: from, raceId: { in: clash.map(c => c.raceId) } },
       });
       const { count } = await tx.raceResult.updateMany({
+        where: { userId: from },
+        data: { userId: targetId },
+      });
+      await tx.result.updateMany({
         where: { userId: from },
         data: { userId: targetId },
       });

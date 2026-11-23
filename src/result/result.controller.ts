@@ -23,10 +23,27 @@ export class ResultController {
 
   @Post()
   create(@Body() createResultDto: CreateResultDto, @GetUser() user: User) {
-    if (user.isGuest) {
+    // Guests save a result only to share it; it moves to their account if
+    // they sign up.
+    if (user.isGuest && !createResultDto.shared) {
       throw new ForbiddenException('Create an account to save results');
     }
-    return this.resultService.create(createResultDto, user.id);
+    return this.resultService.create(createResultDto, user.id, {
+      guest: user.isGuest,
+    });
+  }
+
+  /** Make one of your results viewable by anyone with its link. */
+  @Post(':id/share')
+  share(@Param('id', ParseUUIDPipe) id: string, @GetUser() user: User) {
+    return this.resultService.share(id, user.id);
+  }
+
+  /** A shared result, with who typed it (for /result/:id and its card). */
+  @Public()
+  @Get(':id/public')
+  findShared(@Param('id', ParseUUIDPipe) id: string) {
+    return this.resultService.findShared(id);
   }
 
   @Get('me')
