@@ -93,10 +93,19 @@ export class FriendService {
 
   /** Sends a request, or accepts theirs if they already asked us. */
   async request(userId: string, username: string): Promise<Relationship> {
-    const target = await this.prisma.user.findUnique({
-      where: { username },
-      select: { id: true },
-    });
+    const [target, me] = await Promise.all([
+      this.prisma.user.findFirst({
+        where: { username, isGuest: false },
+        select: { id: true },
+      }),
+      this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { isGuest: true },
+      }),
+    ]);
+    if (me?.isGuest) {
+      throw new ForbiddenException('Create an account to add friends');
+    }
     if (!target) throw new NotFoundException('No player with that username');
     if (target.id === userId) {
       throw new BadRequestException("You can't befriend yourself");

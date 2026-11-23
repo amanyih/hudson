@@ -21,6 +21,9 @@ model User {
   updatedAt         DateTime @updatedAt
   badges            String[] @default([])
   isPremium         Boolean  @default(false)
+  /// Anonymous guest (races from a link, no account). Hidden from search,
+  /// profiles and leaderboards; can't save practice results.
+  isGuest           Boolean  @default(false)
 
   Result          Result[]
   UserData        UserData?

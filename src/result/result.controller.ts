@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Param,
   ParseUUIDPipe,
@@ -22,6 +23,9 @@ export class ResultController {
 
   @Post()
   create(@Body() createResultDto: CreateResultDto, @GetUser() user: User) {
+    if (user.isGuest) {
+      throw new ForbiddenException('Create an account to save results');
+    }
     return this.resultService.create(createResultDto, user.id);
   }
 

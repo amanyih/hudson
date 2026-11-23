@@ -19,6 +19,8 @@ type BetterAuthPayload = JWTPayload & {
   picture?: string;
   image?: string;
   emailVerified?: boolean;
+  /** Better Auth anonymous session: a guest racing from a link. */
+  isAnonymous?: boolean;
 };
 
 @Injectable()
@@ -115,6 +117,7 @@ export class AuthService {
     const displayName = payload.name || email.split('@')[0];
     const avatar = payload.picture || payload.image || '';
     const emailVerified = payload.emailVerified === true;
+    const isGuest = payload.isAnonymous === true;
 
     return this.prisma.$transaction(async tx => {
       // Only adopt a pre-existing account by email when Better Auth has
@@ -145,6 +148,7 @@ export class AuthService {
           username,
           betterAuthSubject: subject,
           verified: emailVerified,
+          isGuest,
           provider: 'better-auth',
           UserData: { create: { displayName, avatar } },
           Config: { create: {} },

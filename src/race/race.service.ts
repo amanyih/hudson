@@ -51,6 +51,8 @@ type Profile = {
   /** Races finished and won (all time). */
   races: number;
   wins: number;
+  /** A guest (no account): no public profile to link to. */
+  guest: boolean;
 };
 
 export type RaceParticipantState = Profile & {
@@ -67,6 +69,7 @@ export type RaceResultState = {
   username: string;
   displayName: string;
   avatar: string;
+  guest: boolean;
   rank: number;
   wpm: number;
   accuracy: number;
@@ -1067,15 +1070,10 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   private async findVisible(id: string, userId: string): Promise<Race> {
-    const race = await this.findRace(id);
-    const visible =
-      race.isPublic ||
-      race.userId === userId ||
-      race.participants.includes(userId) ||
-      race.invitedUsers.includes(userId);
-    // Hide private races entirely from people who weren't invited.
-    if (!visible) throw new NotFoundException('Race not found');
-    return race;
+    // Private races are unlisted: never in lists, but anyone with the link
+    // (the race id) can open and join, guests included.
+    void userId;
+    return this.findRace(id);
   }
 
   private progressFor(raceId: string) {
@@ -1099,6 +1097,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
         select: {
           id: true,
           username: true,
+          isGuest: true,
           UserData: {
             select: {
               displayName: true,
@@ -1134,6 +1133,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
         xp: row?.UserData?.xp ?? 0,
         races: tally.get(id)?.races ?? 0,
         wins: tally.get(id)?.wins ?? 0,
+        guest: row?.isGuest ?? false,
       });
     }
     return map;
@@ -1204,6 +1204,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
         username: profiles.get(r.userId)?.username ?? '',
         displayName: profiles.get(r.userId)?.displayName ?? 'Anonymous',
         avatar: profiles.get(r.userId)?.avatar ?? '',
+        guest: profiles.get(r.userId)?.guest ?? false,
         rank: r.rank,
         wpm: r.wpm,
         accuracy: r.accuracy,

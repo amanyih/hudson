@@ -647,7 +647,7 @@ describe('Races (e2e)', () => {
     expect(empty.ok).toBe(false);
   });
 
-  it('keeps private races private and lets guests leave the lobby', async () => {
+  it('keeps private races unlisted but open by link, and lets racers leave', async () => {
     const host = await ctx.user();
     const friend = await ctx.user({ name: 'Friend' });
     const stranger = await ctx.user();
@@ -660,18 +660,16 @@ describe('Races (e2e)', () => {
       isPublic: false,
       invitedUsers: [friendId],
     });
+    // Never listed...
+    expect(
+      (await ctx.http().get('/api/race').set(bearer(stranger.token))).body.data,
+    ).toEqual([]);
+    // ...but the link works for anyone.
     await ctx
       .http()
       .get(`/api/race/${race.id}`)
       .set(bearer(stranger.token))
-      .expect(404);
-    const strangerSocket = await ctx.socket(stranger.token);
-    expect(
-      (await emit(strangerSocket, 'race:join', { raceId: race.id })).ok,
-    ).toBe(false);
-    expect(
-      (await ctx.http().get('/api/race').set(bearer(stranger.token))).body.data,
-    ).toEqual([]);
+      .expect(200);
 
     const invites = (
       await ctx.http().get('/api/notification').set(bearer(friend.token))
@@ -703,6 +701,76 @@ describe('Races (e2e)', () => {
       .set(bearer(host.token))
       .expect(200);
     expect(cancelled.body.data.status).toBe('CANCELLED');
+  });
+
+  it('lets guests race from a link but keeps them out of search and saving', async () => {
+    const host = await ctx.user({ name: 'Host' });
+    const guest = await ctx.user({ name: 'Guest 1234', isAnonymous: true });
+    const me = (await ctx.http().get('/api/user/me').set(bearer(guest.token)))
+      .body.data;
+    expect(me.isGuest).toBe(true);
+
+    const race = await createRace(host, { isPublic: false });
+    const socket = await ctx.socket(guest.token);
+    type WithGuest = { participants: { id: string; guest: boolean }[] };
+    const joined = await emit<WithGuest>(socket, 'race:join', {
+      raceId: race.id,
+    });
+    expect(joined.ok).toBe(true);
+    if (joined.ok) {
+      expect(joined.data.participants.find(p => p.id === me.id)).toMatchObject({
+        guest: true,
+      });
+    }
+
+    // Renaming in the lobby is pushed to the room.
+    type Named = { participants: { displayName: string }[] };
+    const renamed = waitFor<Named>(socket, 'race:state', s =>
+      s.participants.some(p => p.displayName === 'Turbo'),
+    );
+    await ctx
+      .http()
+      .patch('/api/user-data/me')
+      .set(bearer(guest.token))
+      .send({ displayName: 'Turbo' })
+      .expect(200);
+    await renamed;
+
+    // No public profile, not findable, can't save practice or add friends.
+    await ctx.http().get(`/api/user/${me.username}`).expect(404);
+    await ctx.http().get(`/api/dashboard/user/${me.username}`).expect(404);
+    const search = await ctx
+      .http()
+      .get(`/api/user/invite-search?q=@${me.username}`)
+      .set(bearer(host.token))
+      .expect(200);
+    expect(search.body.data.exact).toBeNull();
+    await ctx
+      .http()
+      .post('/api/result')
+      .set(bearer(guest.token))
+      .send({
+        wpm: 60,
+        rawWpm: 60,
+        accuracy: 97,
+        charactersTotal: 200,
+        mode: 'WORDS',
+        submode: 50,
+        punctuation: false,
+        numbers: false,
+        testLanguage: 'english',
+        keySpacing: [],
+        keyDuration: [],
+        duration: 40_000,
+      })
+      .expect(403);
+    await ctx
+      .http()
+      .post('/api/friend/request')
+      .set(bearer(guest.token))
+      .send({ username: 'someone_else' })
+      .expect(403);
+    socket.disconnect();
   });
 
   it('validates socket payloads', async () => {

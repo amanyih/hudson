@@ -18,6 +18,7 @@ const createUserSelect = (): UserFields => {
     verified: true,
     badges: false,
     isPremium: true,
+    isGuest: true,
   };
   return userFields;
 };

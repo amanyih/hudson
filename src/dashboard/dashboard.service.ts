@@ -39,10 +39,13 @@ export class DashboardService {
   /** A user id from an id or @username (404 if unknown). */
   async resolve(handle: string) {
     const key = handle.replace(/^@/, '');
-    const user = await this.prisma.user.findUnique({
-      where: UUID.test(key)
-        ? { id: key }
-        : { username: normalizeUsername(key) },
+    const user = await this.prisma.user.findFirst({
+      where: {
+        ...(UUID.test(key)
+          ? { id: key }
+          : { username: normalizeUsername(key) }),
+        isGuest: false,
+      },
       select: { id: true },
     });
     if (!user) throw new NotFoundException('User not found');
