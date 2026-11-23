@@ -401,7 +401,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
   /** State for broadcasting to a race room (no per-user visibility check). */
   /**
    * What a shared race link shows in previews (Discord, WhatsApp, X…):
-   * name, settings, how many are in and the top three. Anyone with the link
+   * name, settings, how many are in and the top five. Anyone with the link
    * can open the race anyway, so nothing here is private.
    */
   async card(raceId: string) {
@@ -414,7 +414,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       this.prisma.raceResult.findMany({
         where: { raceId, completionTime: { not: null } },
         orderBy: { rank: 'asc' },
-        take: 3,
+        take: 5,
         select: {
           rank: true,
           wpm: true,
@@ -437,6 +437,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       hasNumbers: race.hasNumbers,
       host: host?.displayName ?? 'A racer',
       racers: race.participants.length,
+      startedAt: race.startedAt,
       podium: results.map(r => ({
         rank: r.rank,
         name: r.participant?.UserData?.displayName ?? 'Racer',
