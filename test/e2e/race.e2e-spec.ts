@@ -475,6 +475,54 @@ describe('Races (e2e)', () => {
     void guest;
   });
 
+  it.each([
+    [90, 'guest'],
+    [97, 'host'],
+  ])(
+    'first past the post at %i%% minimum accuracy: %s wins',
+    async (minAccuracy, expected) => {
+      const { host, guest, race, hostSocket, guestSocket } = await lobby();
+      await ctx
+        .http()
+        .patch(`/api/race/${race.id}`)
+        .set(bearer(host.token))
+        .send({ winRule: 'FIRST_PAST_POST', minAccuracy })
+        .expect(200);
+      const idOf = async (u: TestUser) =>
+        (await ctx.http().get('/api/user/me').set(bearer(u.token))).body.data
+          .id as string;
+      const ids = { host: await idOf(host), guest: await idOf(guest) };
+      const running = await startAndRun(hostSocket, guestSocket, race.id);
+      const text = running.text;
+      const finished = waitFor<State>(
+        hostSocket,
+        'race:state',
+        s => s.status === 'FINISHED',
+      );
+      await new Promise(r => setTimeout(r, 300));
+      // Guest crosses first at about 95% accuracy…
+      const guestDone = await emit(guestSocket, 'race:finish', {
+        raceId: race.id,
+        typedText: text,
+        mistakes: Math.ceil(text.length * 0.05),
+      });
+      expect(guestDone.ok).toBe(true);
+      await new Promise(r => setTimeout(r, 400));
+      // …the host follows with a clean run.
+      const hostDone = await emit(hostSocket, 'race:finish', {
+        raceId: race.id,
+        typedText: text,
+        mistakes: 0,
+      });
+      expect(hostDone.ok).toBe(true);
+      const final = await finished;
+      expect(final.results[0]).toMatchObject({
+        userId: ids[expected as 'host' | 'guest'],
+        isWinner: true,
+      });
+    },
+  );
+
   it('finishes without waiting for a racer who disconnected', async () => {
     const { race, hostSocket, guestSocket } = await lobby();
     const running = await startAndRun(hostSocket, guestSocket, race.id);

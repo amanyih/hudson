@@ -56,8 +56,10 @@ require `Authorization: Bearer <jwt>` unless marked public.
 | Me | `GET /user/me`, `DELETE /user/me`, `PATCH /user/me/username`, `GET /user/username-available?u=`, `GET /user/invite-search?q=` (friends + exact username only), `GET /user/:idOrUsername` (public profile) |
 | Friends | `GET /friend`, `GET /friend/with/:userId`, `POST /friend/request` `{ username }`, `POST /friend/:id/accept`, `DELETE /friend/:id` |
 | Profile & settings | `GET/PATCH /user-data/me`, `GET/PATCH/DELETE /configuration/me` |
-| Practice | `POST /result`, `GET /result/me`, `GET /result/me/bests`, `GET/DELETE /result/:id` (owner), `GET /result/leaderboard` (public) |
-| Races | `POST /race` (all fields optional: generated name, 25 words, English, public), `GET /race` (public: public races; yours too when signed in), `GET /race/pulse` (public: live counts + latest winners), `GET /race/:id`, `PATCH /race/:id` (host, lobby settings), `POST /race/:id/invite`, `POST /race/:id/rematch`, `GET /race/:id/messages`, `DELETE /race/:id` (host cancels), `GET /race/results/me` |
+| Practice | `POST /result` (with per-key and letter-pair stats; `kind`: free, adaptive, drill, lesson, text), `GET /result/me`, `GET /result/me/bests`, `GET/DELETE /result/:id` (owner), `GET /result/leaderboard` and `GET /result/leaderboard/summary` (public; free and adaptive tests only) |
+| Typing data | `GET /stats/me/keys`, `GET /stats/me/bigrams`, `GET /stats/me/weakness`, `POST /stats/me/merge` (guest stats on sign-in), `GET/PUT /stats/me/lessons`, `GET /stats/me/today` |
+| Dashboard | `GET /dashboard/me`, `GET /dashboard/me/history`, `GET /dashboard/me/races` (owner only), `GET /dashboard/user/:handle` (public: headline numbers only, no per-key data or history) |
+| Races | `POST /race` (all fields optional; `template` or `winRule` + `minAccuracy`), `GET /race?q=&status=&language=&template=&winRule=&minWords=&maxWords=` (public), `GET /race/pulse` (public: live counts, races and fastest today, latest winners), `GET /race/:id`, `PATCH /race/:id` (host, lobby settings), `POST /race/:id/invite`, `POST /race/:id/rematch` (host only), `GET /race/:id/messages`, `DELETE /race/:id` (host cancels), `GET /race/results/me` |
 | Other | `GET /badge` (public), `GET /stats/public` (public), `GET /notification`, `GET /notification/unread-count`, `PATCH /notification/:id/read`, `PATCH /notification/read-all` |
 
 ### Sockets
@@ -74,7 +76,11 @@ Races are server-authoritative: WAITING → COUNTDOWN → RUNNING → FINISHED (
 CANCELLED). The server times every finish, requires the submitted text to match
 exactly (racers fix every mistake; `mistakes` only lowers accuracy), rejects
 implausible speeds, skips racers who disconnect, and ends races at a deadline.
-Finishers get their place live; everyone is notified of where they placed.
+Finishers get their place live; the final ranking follows the race's win rule
+(`src/race/race-scoring.ts`): balanced score (net wpm × accuracy²), first past
+the post at a minimum accuracy, precision, or pure speed. Templates live in
+`src/race/race-templates.ts` (mirrored in the web app and checked by its unit
+tests). Everyone is notified of where they placed.
 Lobbies nobody starts within two hours drop out of lists. `/notifications` pushes `notification:changed` to a user's open tabs.
 
 ## Architecture notes
