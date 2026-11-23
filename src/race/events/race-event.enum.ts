@@ -12,5 +12,7 @@ export enum RaceEvents {
 
   // server → room
   STATE = 'race:state',
-  // PROGRESS and MESSAGE are also broadcast with the same names.
+  /** Everyone's latest progress, at most every 150 ms. */
+  PROGRESS_BATCH = 'race:progress-batch',
+  // MESSAGE is also broadcast with the same name.
 }

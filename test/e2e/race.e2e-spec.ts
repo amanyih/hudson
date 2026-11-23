@@ -134,14 +134,18 @@ describe('Races (e2e)', () => {
     expect(text.split(' ')).toHaveLength(25);
     expect(running.participants.map(p => p.connected)).toEqual([true, true]);
 
-    // Live progress is relayed to the room.
-    const seen = waitFor(
-      hostSocket,
-      'race:progress',
-      p => p.userId === guestId,
+    // Live progress is relayed to the room in batches.
+    type Batch = {
+      raceId: string;
+      updates: { userId: string; position: number }[];
+    };
+    const seen = waitFor<Batch>(hostSocket, 'race:progress-batch', b =>
+      b.updates.some(u => u.userId === guestId),
     );
     await emit(guestSocket, 'race:progress', { raceId: race.id, position: 10 });
-    expect(await seen).toMatchObject({ position: 10 });
+    expect((await seen).updates.find(u => u.userId === guestId)).toMatchObject({
+      position: 10,
+    });
 
     // Partial text is refused; the host finishes perfectly, the guest with typos.
     const partial = await emit(hostSocket, 'race:finish', {
@@ -522,6 +526,55 @@ describe('Races (e2e)', () => {
       });
     },
   );
+
+  it('holds up to 50 racers and batches their progress', async () => {
+    const host = await ctx.user({ name: 'Big Host' });
+    const race = await createRace(host);
+    const sockets: Socket[] = [];
+    const hostSocket = await ctx.socket(host.token);
+    sockets.push(hostSocket);
+    expect((await emit(hostSocket, 'race:join', { raceId: race.id })).ok).toBe(
+      true,
+    );
+    const users = await Promise.all(
+      Array.from({ length: 50 }, (_, i) => ctx.user({ name: `Racer ${i}` })),
+    );
+    for (const [i, user] of users.entries()) {
+      const socket = await ctx.socket(user.token);
+      sockets.push(socket);
+      const ack = await emit(socket, 'race:join', { raceId: race.id });
+      if (i < 49) expect(ack.ok).toBe(true);
+      else
+        expect(ack).toMatchObject({
+          ok: false,
+          error: expect.stringMatching(/full/),
+        });
+    }
+    const racers = sockets.slice(0, 50);
+    const running = waitFor<State>(
+      hostSocket,
+      'race:state',
+      s => s.status === 'RUNNING',
+      15_000,
+    );
+    await emit(hostSocket, 'race:start', { raceId: race.id });
+    expect((await running).participants).toHaveLength(50);
+
+    type Batch = { updates: { userId: string; position: number }[] };
+    const batches: Batch[] = [];
+    hostSocket.on('race:progress-batch', (b: Batch) => batches.push(b));
+    await Promise.all(
+      racers.map(s =>
+        emit(s, 'race:progress', { raceId: race.id, position: 3 }),
+      ),
+    );
+    await new Promise(r => setTimeout(r, 600));
+    const seen = new Set(batches.flatMap(b => b.updates.map(u => u.userId)));
+    expect(seen.size).toBe(50);
+    // Far fewer messages than racers.
+    expect(batches.length).toBeLessThan(10);
+    for (const s of sockets) s.disconnect();
+  }, 60_000);
 
   it('finishes without waiting for a racer who disconnected', async () => {
     const { race, hostSocket, guestSocket } = await lobby();

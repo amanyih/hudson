@@ -34,6 +34,8 @@ import { RaceTextService } from './race-text.service';
 
 /** Lobbies nobody started within this long drop out of lists and counts. */
 const STALE_LOBBY_MS = 2 * 60 * 60 * 1000;
+/** Most racers on one grid (watchers are unlimited). */
+export const MAX_RACERS = 50;
 
 /** Finishes arriving slightly after the deadline (network latency) count. */
 const DEADLINE_GRACE_MS = 2_000;
@@ -136,6 +138,10 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
 
   /** Live typing position per race and user (not persisted). */
   private progress = new Map<string, Map<string, number>>();
+  private live = new Map<
+    string,
+    { length: number; startTime: Date; racers: Set<string> }
+  >();
   /** Open socket count per race and user, maintained by the gateway. */
   private presence = new Map<string, Map<string, number>>();
   private timers = new Map<string, NodeJS.Timeout[]>();
@@ -544,6 +550,11 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       ) {
         return fresh;
       }
+      if (fresh.participants.length >= MAX_RACERS) {
+        throw new BadRequestException(
+          `This race is full (${MAX_RACERS} racers)`,
+        );
+      }
       return tx.race.update({
         where: { id: raceId },
         data: { participants: { push: userId } },
@@ -602,17 +613,31 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
 
   /** Live progress; validated and broadcast, never persisted. */
   async reportProgress(raceId: string, userId: string, position: number) {
-    const race = await this.findRace(raceId);
-    if (
-      race.status !== RaceStatus.RUNNING ||
-      !race.participants.includes(userId)
-    ) {
-      return;
-    }
-    const clamped = Math.min(position, Array.from(race.text).length);
+    const race = await this.liveRace(raceId);
+    if (!race || !race.racers.has(userId)) return;
+    const clamped = Math.min(position, race.length);
     this.progressFor(raceId).set(userId, clamped);
     const wpm = this.liveWpm(clamped, race.startTime);
     this.events.emit('progress', raceId, userId, clamped, wpm);
+  }
+
+  /**
+   * What progress checks need about a running race, kept in memory while it
+   * runs (racers can't change after the start), so 50 racers reporting
+   * several times a second don't each hit the database.
+   */
+  private async liveRace(raceId: string) {
+    const cached = this.live.get(raceId);
+    if (cached) return cached;
+    const race = await this.findRace(raceId);
+    if (race.status !== RaceStatus.RUNNING) return null;
+    const entry = {
+      length: Array.from(race.text).length,
+      startTime: race.startTime,
+      racers: new Set(race.participants),
+    };
+    this.live.set(raceId, entry);
+    return entry;
   }
 
   /**
@@ -832,6 +857,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
   private forget(raceId: string) {
     this.clearTimers(raceId);
     this.progress.delete(raceId);
+    this.live.delete(raceId);
   }
 
   /**
