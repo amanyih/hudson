@@ -265,6 +265,10 @@ model Notification {
   title       String
   description String
   type        NotificationType @default(INFO)
+  /// What it's about, for its icon: race_invite, race_rematch, race_won,
+  /// race_podium, race_finished, race_dnf, friend_request, friend_accepted,
+  /// badge_<type>, level_up, info.
+  kind        String           @default("info")
   targetUrl   String?
   readAt      DateTime?
   createdAt   DateTime         @default(now())

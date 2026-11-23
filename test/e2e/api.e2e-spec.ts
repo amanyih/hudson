@@ -129,7 +129,15 @@ describe('Hudson API (e2e)', () => {
         .http()
         .get('/api/notification/unread-count')
         .set(bearer(user.token));
-      expect(unread.body.data.count).toBe(keys.length);
+      // One per badge, plus reaching a new level.
+      expect(unread.body.data.count).toBe(keys.length + 1);
+      const kinds = (
+        await ctx.http().get('/api/notification').set(bearer(user.token))
+      ).body.data.map((n: { kind: string }) => n.kind);
+      expect(kinds).toContain('level_up');
+      expect(kinds.filter((k: string) => k.startsWith('badge_'))).toHaveLength(
+        keys.length,
+      );
     });
 
     it('derives streaks, endurance and friend badges', async () => {

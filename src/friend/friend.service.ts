@@ -130,6 +130,7 @@ export class FriendService {
     await this.notifications.create({
       userId: target.id,
       title: 'Friend request',
+      kind: 'friend_request',
       description: `${from.displayName} (@${from.username}) wants to be friends.`,
       targetUrl: `/u/${from.username}`,
     });
@@ -157,6 +158,7 @@ export class FriendService {
     await this.notifications.create({
       userId: row.requesterId,
       title: 'Friend request accepted',
+      kind: 'friend_accepted',
       description: `You and ${by.displayName} (@${by.username}) are now friends.`,
       type: 'SUCCESS',
       targetUrl: `/u/${by.username}`,

@@ -3,20 +3,29 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   Param,
   Patch,
+  Post,
   Query,
 } from '@nestjs/common';
 import { User } from '@prisma/client';
 import { GetUser } from '../auth/decorator/get-user.decorator';
+import { AuthService } from '../auth/auth.service';
 import { Public } from '../auth/decorator/public.decorator';
+import { ClaimGuestDto } from './dto/claim-guest.dto';
 import { InviteSearchDto } from './dto/search-user.dto';
 import { UpdateUsernameDto, UsernameQueryDto } from './dto/username.dto';
+import { GuestMergeService } from './guest-merge.service';
 import { UserService } from './user.service';
 
 @Controller('user')
 export class UserController {
-  constructor(private readonly userService: UserService) {}
+  constructor(
+    private readonly userService: UserService,
+    private readonly auth: AuthService,
+    private readonly guestMerge: GuestMergeService,
+  ) {}
 
   @Get('me')
   me(@GetUser() user: User) {
@@ -46,6 +55,18 @@ export class UserController {
   @Delete('me')
   remove(@GetUser() user: User) {
     return this.userService.remove(user.id);
+  }
+
+  /**
+   * Called by the web server when a guest signs up or signs in: moves the
+   * guest's races to the account. The token is signed by the web server.
+   */
+  @Public()
+  @Post('claim-guest')
+  @HttpCode(200)
+  async claimGuest(@Body() dto: ClaimGuestDto) {
+    const { user, guestSubject } = await this.auth.verifyGuestClaim(dto.token);
+    return this.guestMerge.merge(user.id, guestSubject);
   }
 
   /** Public profile by id or by username. */

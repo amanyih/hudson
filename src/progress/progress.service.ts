@@ -53,6 +53,7 @@ export class ProgressService {
           title: `Badge unlocked: ${b.name}`,
           description: `${b.description} (+${b.xp} XP)`,
           type: NotificationType.SUCCESS,
+          kind: `badge_${b.type.toLowerCase()}`,
           targetUrl: '/profile',
         })),
       });
@@ -73,11 +74,28 @@ export class ProgressService {
       timeSpent: totals.timeSpentMs,
       xp,
     };
+    const before = await tx.userData.findUnique({
+      where: { userId },
+      select: { xp: true },
+    });
     await tx.userData.upsert({
       where: { userId },
       create: { userId, ...stats },
       update: stats,
     });
+    const level = levelOf(xp);
+    if (before && level > levelOf(before.xp)) {
+      await tx.notification.create({
+        data: {
+          userId,
+          title: `Level ${level}`,
+          description: `You reached level ${level}. Keep typing and racing to level up again.`,
+          type: NotificationType.SUCCESS,
+          kind: 'level_up',
+          targetUrl: '/profile',
+        },
+      });
+    }
 
     return newBadges;
   }
@@ -194,4 +212,15 @@ export function longestStreak(days: Date[]) {
     previous = t;
   }
   return best;
+}
+
+/** Level from XP: level n needs 250·(1 + … + (n−1)) XP (same as the web). */
+export function levelOf(xp: number) {
+  let level = 1;
+  let floor = 0;
+  while (xp >= floor + level * 250) {
+    floor += level * 250;
+    level++;
+  }
+  return level;
 }

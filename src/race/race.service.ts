@@ -223,7 +223,11 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
 
   // --------------------------------------------------------------------- CRUD
 
-  async create(dto: CreateRaceDto, userId: string): Promise<RaceState> {
+  async create(
+    dto: CreateRaceDto,
+    userId: string,
+    { rematch = false }: { rematch?: boolean } = {},
+  ): Promise<RaceState> {
     const invited = dto.invitedUsers.length
       ? await this.prisma.user.findMany({
           where: { id: { in: dto.invitedUsers, not: userId } },
@@ -265,9 +269,12 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
         await tx.notification.createMany({
           data: invitedUsers.map(invitee => ({
             userId: invitee,
-            title: 'Race invitation',
-            description: `You were invited to "${race.name}".`,
+            title: rematch ? 'Rematch' : 'Race invitation',
+            description: rematch
+              ? `Line up again for "${race.name}".`
+              : `You were invited to "${race.name}".`,
             type: NotificationType.INFO,
+            kind: rematch ? 'race_rematch' : 'race_invite',
             targetUrl: `/typing/race/${race.id}`,
           })),
         });
@@ -503,6 +510,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
             title: 'Race invitation',
             description: `You were invited to "${race.name}".`,
             type: NotificationType.INFO,
+            kind: 'race_invite',
             targetUrl: `/typing/race/${race.id}`,
           })),
         }),
@@ -842,6 +850,13 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
               : `"${race.name}" ended before you crossed the line.`,
             type:
               index === 0 ? NotificationType.SUCCESS : NotificationType.INFO,
+            kind: !finished
+              ? 'race_dnf'
+              : index === 0
+                ? 'race_won'
+                : index < 3
+                  ? 'race_podium'
+                  : 'race_finished',
             targetUrl: `/typing/race/${raceId}`,
           };
         }),
@@ -895,6 +910,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
         invitedUsers: race.participants.filter(id => id !== userId),
       },
       userId,
+      { rematch: true },
     );
     // Only the first rematch request wins; later ones join that lobby.
     const { count } = await this.prisma.race.updateMany({

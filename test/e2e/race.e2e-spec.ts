@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Socket } from 'socket.io-client';
 import {
   bearer,
@@ -281,7 +282,7 @@ describe('Races (e2e)', () => {
         .expect(201)
     ).body.data;
     expect(second.id).toBe(first.id);
-    expect(await titles(guest)).toContain('Race invitation');
+    expect(await titles(guest)).toContain('Rematch');
   });
 
   it('creates a race from defaults and lets the host tune the lobby', async () => {
@@ -771,6 +772,78 @@ describe('Races (e2e)', () => {
       .send({ username: 'someone_else' })
       .expect(403);
     socket.disconnect();
+  });
+
+  it('moves a guest race to the account they sign up for', async () => {
+    const host = await ctx.user({ name: 'Host' });
+    const guest = await ctx.user({ name: 'Guest 4242', isAnonymous: true });
+    const race = await createRace(host);
+    const hostSocket = await ctx.socket(host.token);
+    const guestSocket = await ctx.socket(guest.token);
+    await emit(hostSocket, 'race:join', { raceId: race.id });
+    await emit(guestSocket, 'race:join', { raceId: race.id });
+    const running = await startAndRun(hostSocket, guestSocket, race.id);
+    const finished = waitFor<State>(
+      hostSocket,
+      'race:state',
+      s => s.status === 'FINISHED',
+    );
+    await new Promise(r => setTimeout(r, 300));
+    for (const socket of [guestSocket, hostSocket]) {
+      await emit(socket, 'race:finish', {
+        raceId: race.id,
+        typedText: running.text,
+        mistakes: 0,
+      });
+      await new Promise(r => setTimeout(r, 300));
+    }
+    await finished;
+    const guestId = (
+      await ctx.http().get('/api/user/me').set(bearer(guest.token))
+    ).body.data.id;
+
+    // The web server signs a claim when the guest signs up.
+    const accountSub = randomUUID();
+    const claim = await ctx.sign({
+      sub: accountSub,
+      email: `${accountSub}@example.test`,
+      name: 'Real Racer',
+      emailVerified: true,
+      purpose: 'claim-guest',
+      claimGuest: guest.sub,
+    });
+    // A normal session token can't claim anything.
+    await ctx
+      .http()
+      .post('/api/user/claim-guest')
+      .send({ token: guest.token })
+      .expect(401);
+    const res = await ctx
+      .http()
+      .post('/api/user/claim-guest')
+      .send({ token: claim })
+      .expect(200);
+    expect(res.body.data).toEqual({ moved: 1 });
+
+    const account = await ctx.sign({
+      sub: accountSub,
+      email: `${accountSub}@example.test`,
+      name: 'Real Racer',
+      emailVerified: true,
+    });
+    const races = (
+      await ctx.http().get('/api/dashboard/me/races').set(bearer(account))
+    ).body.data;
+    expect(
+      races.items.map((r: { race: { id: string } }) => r.race.id),
+    ).toContain(race.id);
+    const after = (
+      await ctx.http().get(`/api/race/${race.id}`).set(bearer(host.token))
+    ).body.data as State;
+    expect(after.participants.map(p => p.id)).not.toContain(guestId);
+    expect(
+      await ctx.prisma.user.findUnique({ where: { id: guestId } }),
+    ).toBeNull();
   });
 
   it('validates socket payloads', async () => {
