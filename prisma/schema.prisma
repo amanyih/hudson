@@ -21,6 +21,9 @@ model User {
   updatedAt         DateTime @updatedAt
   badges            String[] @default([])
   isPremium         Boolean  @default(false)
+  /// Anonymous guest (races from a link, no account). Hidden from search,
+  /// profiles and leaderboards; can't save practice results.
+  isGuest           Boolean  @default(false)
 
   Result          Result[]
   UserData        UserData?
@@ -29,8 +32,57 @@ model User {
   Race            Race[]
   Notification    Notification[]
   UserAchievement UserAchievement[]
+  KeyStats               UserKeyStat[]
+  BigramStats            UserBigramStat[]
+  LessonProgress         UserLessonProgress[]
   FriendRequestsSent     Friendship[] @relation("FriendRequester")
   FriendRequestsReceived Friendship[] @relation("FriendAddressee")
+}
+
+/// Running per-key totals across all of a user's practice, per language.
+model UserKeyStat {
+  userId       String
+  language     String
+  key          String
+  attempts     Int      @default(0)
+  misses       Int      @default(0)
+  latencySum   Float    @default(0)
+  latencyCount Int      @default(0)
+  updatedAt    DateTime @default(now()) @updatedAt
+
+  User User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, language, key])
+}
+
+/// Running per-letter-pair totals, per language.
+/// Lessons: letters unlocked so far and each letter's recent speed/accuracy.
+model UserLessonProgress {
+  userId    String
+  language  String
+  unlocked  Int      @default(6)
+  /// letter → [speed wpm (moving average), accuracy 0–1, presses]
+  keys      Json     @default("{}")
+  updatedAt DateTime @default(now()) @updatedAt
+
+  User User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, language])
+}
+
+model UserBigramStat {
+  userId       String
+  language     String
+  bigram       String
+  attempts     Int      @default(0)
+  misses       Int      @default(0)
+  latencySum   Float    @default(0)
+  latencyCount Int      @default(0)
+  updatedAt    DateTime @default(now()) @updatedAt
+
+  User User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, language, bigram])
 }
 
 /// A friend request (PENDING) or friendship (ACCEPTED) between two users.
@@ -73,6 +125,13 @@ model Result {
   wpmSeries       Float[]  @default([])
   rawSeries       Float[]  @default([])
   errorSeries     Int[]    @default([])
+  /// key → [attempts, misses, latencySum, latencyCount]
+  keyStats        Json?
+  /// bigram → [attempts, misses, latencySum, latencyCount]
+  bigramStats     Json?
+  /// free | adaptive | drill | lesson | text. Only free and adaptive tests count
+  /// toward personal bests and the leaderboard.
+  kind            String   @default("free")
   attemptId       String?  @unique
   userId          String
   createdAt       DateTime @default(now())
@@ -151,6 +210,12 @@ model Race {
   startedAt      DateTime?
   endsAt         DateTime?
   isFinished     Boolean    @default(false)
+  /// How the winner is decided (see race-scoring.ts).
+  winRule        WinRule    @default(SCORE)
+  /// FIRST_PAST_POST: finishers below this accuracy rank after the others.
+  minAccuracy    Int        @default(90)
+  /// Template the settings came from (null = custom).
+  template       String?
   /// The follow-up race created from this one, if any.
   rematchId      String?
   userId         String
@@ -200,6 +265,10 @@ model Notification {
   title       String
   description String
   type        NotificationType @default(INFO)
+  /// What it's about, for its icon: race_invite, race_rematch, race_won,
+  /// race_podium, race_finished, race_dnf, friend_request, friend_accepted,
+  /// badge_<type>, level_up, info.
+  kind        String           @default("info")
   targetUrl   String?
   readAt      DateTime?
   createdAt   DateTime         @default(now())
@@ -224,6 +293,13 @@ enum Theme {
   LIGHT
   DARK
   SYSTEM
+}
+
+enum WinRule {
+  SCORE
+  FIRST_PAST_POST
+  PRECISION
+  SPEED
 }
 
 enum RaceStatus {

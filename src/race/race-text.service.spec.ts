@@ -1,3 +1,4 @@
+import { LANGUAGES } from '../shared/types/types.config';
 import { RaceTextService } from './race-text.service';
 
 describe('RaceTextService', () => {
@@ -35,5 +36,28 @@ describe('RaceTextService', () => {
       rigged,
     );
     expect(text).toMatch(/^\d+[.,!?;:]$/);
+  });
+
+  it('supports every registered language', () => {
+    expect(LANGUAGES.length).toBeGreaterThanOrEqual(15);
+    for (const language of LANGUAGES) {
+      const text = service.generate({
+        words: 20,
+        language,
+        punctuation: false,
+        numbers: false,
+      });
+      expect(text.split(' ')).toHaveLength(20);
+    }
+  });
+
+  it('writes Arabic races in Arabic script', () => {
+    const text = service.generate({
+      words: 10,
+      language: 'arabic',
+      punctuation: false,
+      numbers: false,
+    });
+    expect(text.replace(/ /g, '')).toMatch(/^[\u0600-\u06FF]+$/);
   });
 });

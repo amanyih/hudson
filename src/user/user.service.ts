@@ -111,8 +111,8 @@ export class UserService {
     const where: Prisma.UserWhereUniqueInput = UUID.test(handle)
       ? { id: handle }
       : { username: normalizeUsername(handle) };
-    const user = await this.prisma.user.findUnique({
-      where,
+    const user = await this.prisma.user.findFirst({
+      where: { ...where, isGuest: false },
       select: {
         id: true,
         username: true,
@@ -213,8 +213,8 @@ export class UserService {
       isValidUsername(username) &&
       !friends.some(f => f.username === username)
     ) {
-      const user = await this.prisma.user.findUnique({
-        where: { username },
+      const user = await this.prisma.user.findFirst({
+        where: { username, isGuest: false },
         select: PlayerSelect,
       });
       if (user && user.id !== userId) exact = toPlayer(user);

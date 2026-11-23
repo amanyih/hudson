@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Param,
   ParseUUIDPipe,
@@ -22,6 +23,9 @@ export class ResultController {
 
   @Post()
   create(@Body() createResultDto: CreateResultDto, @GetUser() user: User) {
+    if (user.isGuest) {
+      throw new ForbiddenException('Create an account to save results');
+    }
     return this.resultService.create(createResultDto, user.id);
   }
 
@@ -40,6 +44,16 @@ export class ResultController {
   @Get('leaderboard')
   leaderboard(@Query() query: LeaderboardQueryDto) {
     return this.resultService.getLeaderboard(query);
+  }
+
+  /** Typists on the board, the median best and (signed in) your rank. */
+  @Public()
+  @Get('leaderboard/summary')
+  leaderboardSummary(
+    @Query() query: LeaderboardQueryDto,
+    @GetUser() user?: User,
+  ) {
+    return this.resultService.leaderboardSummary(query, user?.id);
   }
 
   @Get(':id')

@@ -1,0 +1,152 @@
+[
+	{
+		"id": "english",
+		"code": "en",
+		"name": "English",
+		"nativeName": "English",
+		"dir": "ltr",
+		"script": "Latin",
+		"layout": "qwerty",
+		"file": "english_10k.json"
+	},
+	{
+		"id": "amharic",
+		"code": "am",
+		"name": "Amharic",
+		"nativeName": "አማርኛ",
+		"dir": "ltr",
+		"script": "Ethiopic",
+		"layout": null,
+		"file": "amharic.json"
+	},
+	{
+		"id": "spanish",
+		"code": "es",
+		"name": "Spanish",
+		"nativeName": "Español",
+		"dir": "ltr",
+		"script": "Latin",
+		"layout": "qwerty",
+		"file": "spanish.json"
+	},
+	{
+		"id": "french",
+		"code": "fr",
+		"name": "French",
+		"nativeName": "Français",
+		"dir": "ltr",
+		"script": "Latin",
+		"layout": "azerty",
+		"file": "french.json"
+	},
+	{
+		"id": "german",
+		"code": "de",
+		"name": "German",
+		"nativeName": "Deutsch",
+		"dir": "ltr",
+		"script": "Latin",
+		"layout": "qwertz",
+		"file": "german.json"
+	},
+	{
+		"id": "portuguese",
+		"code": "pt",
+		"name": "Portuguese",
+		"nativeName": "Português",
+		"dir": "ltr",
+		"script": "Latin",
+		"layout": "qwerty",
+		"file": "portuguese.json"
+	},
+	{
+		"id": "italian",
+		"code": "it",
+		"name": "Italian",
+		"nativeName": "Italiano",
+		"dir": "ltr",
+		"script": "Latin",
+		"layout": "qwerty",
+		"file": "italian.json"
+	},
+	{
+		"id": "dutch",
+		"code": "nl",
+		"name": "Dutch",
+		"nativeName": "Nederlands",
+		"dir": "ltr",
+		"script": "Latin",
+		"layout": "qwerty",
+		"file": "dutch.json"
+	},
+	{
+		"id": "russian",
+		"code": "ru",
+		"name": "Russian",
+		"nativeName": "Русский",
+		"dir": "ltr",
+		"script": "Cyrillic",
+		"layout": null,
+		"file": "russian.json"
+	},
+	{
+		"id": "turkish",
+		"code": "tr",
+		"name": "Turkish",
+		"nativeName": "Türkçe",
+		"dir": "ltr",
+		"script": "Latin",
+		"layout": "qwerty",
+		"file": "turkish.json"
+	},
+	{
+		"id": "polish",
+		"code": "pl",
+		"name": "Polish",
+		"nativeName": "Polski",
+		"dir": "ltr",
+		"script": "Latin",
+		"layout": "qwerty",
+		"file": "polish.json"
+	},
+	{
+		"id": "arabic",
+		"code": "ar",
+		"name": "Arabic",
+		"nativeName": "العربية",
+		"dir": "rtl",
+		"script": "Arabic",
+		"layout": null,
+		"file": "arabic.json"
+	},
+	{
+		"id": "hindi",
+		"code": "hi",
+		"name": "Hindi",
+		"nativeName": "हिन्दी",
+		"dir": "ltr",
+		"script": "Devanagari",
+		"layout": null,
+		"file": "hindi.json"
+	},
+	{
+		"id": "indonesian",
+		"code": "id",
+		"name": "Indonesian",
+		"nativeName": "Bahasa Indonesia",
+		"dir": "ltr",
+		"script": "Latin",
+		"layout": "qwerty",
+		"file": "indonesian.json"
+	},
+	{
+		"id": "vietnamese",
+		"code": "vi",
+		"name": "Vietnamese",
+		"nativeName": "Tiếng Việt",
+		"dir": "ltr",
+		"script": "Latin",
+		"layout": "qwerty",
+		"file": "vietnamese.json"
+	}
+]

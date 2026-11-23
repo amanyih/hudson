@@ -14,7 +14,13 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
-import { LANGUAGES, MODE } from '../../shared/types/types.config';
+import {
+  LANGUAGES,
+  MODE,
+  PRACTICE_KINDS,
+  PracticeKind,
+} from '../../shared/types/types.config';
+import { IsStatMap, StatMap } from '../../shared/validators/stat-map';
 import { IsSubmodeForMode } from '../../shared/validators/submode';
 
 /** One point per second; tests are at most an hour. */
@@ -39,6 +45,16 @@ export class CharStatsDto {
 }
 
 export class CreateResultDto {
+  /** Per-key counts for this test (feeds Smart practice). */
+  @IsOptional()
+  @IsStatMap(200, 1)
+  keyStats?: StatMap;
+
+  /** Per-letter-pair counts for this test. */
+  @IsOptional()
+  @IsStatMap(600, 2)
+  bigramStats?: StatMap;
+
   @IsOptional()
   @IsUUID()
   attemptId?: string;
@@ -79,6 +95,10 @@ export class CreateResultDto {
   @IsString()
   @IsIn(LANGUAGES)
   testLanguage: string;
+
+  @IsOptional()
+  @IsIn(PRACTICE_KINDS)
+  kind?: PracticeKind = 'free';
 
   @IsArray()
   @ArrayMaxSize(20000)

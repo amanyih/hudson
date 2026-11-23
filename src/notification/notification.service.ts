@@ -8,6 +8,8 @@ export type CreateNotificationInput = {
   title: string;
   description: string;
   type?: NotificationType;
+  /** What it's about (picks the icon), e.g. friend_request. */
+  kind?: string;
   targetUrl?: string;
 };
 

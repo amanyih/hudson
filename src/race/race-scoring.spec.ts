@@ -1,4 +1,4 @@
-import { compareFinishers, scoreFinish } from './race-scoring';
+import { compareFinishers, rankFinishers, scoreFinish } from './race-scoring';
 
 const chars = (s: string) => Array.from(s);
 
@@ -34,5 +34,36 @@ describe('race scoring', () => {
       { score: 50, accuracy: 95, completionTime: 11 },
     ].sort(compareFinishers);
     expect(rows.map(r => r.completionTime)).toEqual([15, 11, 12, 10]);
+  });
+});
+
+describe('win rules', () => {
+  // Same finishers, four rules, four different winners.
+  const rows = [
+    { id: 'dash', wpm: 120, accuracy: 85, completionTime: 20_000, score: 0 },
+    { id: 'steady', wpm: 80, accuracy: 99, completionTime: 30_000, score: 0 },
+    { id: 'quick', wpm: 95, accuracy: 96, completionTime: 25_000, score: 0 },
+    { id: 'careful', wpm: 60, accuracy: 100, completionTime: 40_000, score: 0 },
+  ].map(r => ({ ...r, score: r.wpm * (r.accuracy / 100) ** 2 }));
+  const order = (rule: Parameters<typeof rankFinishers>[0], min?: number) =>
+    rankFinishers(rule, rows, min).map(r => r.id);
+
+  it('SCORE balances speed and accuracy', () => {
+    expect(order('SCORE')).toEqual(['quick', 'dash', 'steady', 'careful']);
+  });
+  it('FIRST_PAST_POST: first across the line at the minimum accuracy', () => {
+    expect(order('FIRST_PAST_POST', 95)).toEqual([
+      'quick',
+      'steady',
+      'careful',
+      'dash', // fastest, but below 95% — ranked after
+    ]);
+    expect(order('FIRST_PAST_POST', 80)[0]).toBe('dash');
+  });
+  it('PRECISION puts accuracy first', () => {
+    expect(order('PRECISION')).toEqual(['careful', 'steady', 'quick', 'dash']);
+  });
+  it('SPEED puts net speed first', () => {
+    expect(order('SPEED')).toEqual(['dash', 'quick', 'steady', 'careful']);
   });
 });

@@ -19,6 +19,11 @@ type BetterAuthPayload = JWTPayload & {
   picture?: string;
   image?: string;
   emailVerified?: boolean;
+  /** Better Auth anonymous session: a guest racing from a link. */
+  isAnonymous?: boolean;
+  /** Guest claims only (see verifyGuestClaim). */
+  purpose?: string;
+  claimGuest?: string;
 };
 
 @Injectable()
@@ -36,7 +41,29 @@ export class AuthService {
    * Hudson user, provisioning one on first sight. Any verification failure is
    * reported as 401 rather than leaking as a 500.
    */
+  /**
+   * A one-off token the web server signs when a guest signs up or signs in:
+   * it names the account (sub) and the guest it replaces. Only the web
+   * server can sign it, so holding one proves both identities.
+   */
+  async verifyGuestClaim(token: string) {
+    const payload = await this.verifyPayload(token);
+    if (
+      payload.purpose !== 'claim-guest' ||
+      typeof payload.claimGuest !== 'string' ||
+      !payload.claimGuest
+    ) {
+      throw new UnauthorizedException('Not a guest claim');
+    }
+    const user = await this.findOrProvisionApplicationUser(payload);
+    return { user, guestSubject: payload.claimGuest };
+  }
+
   async verifyBetterAuthToken(token: string) {
+    return this.findOrProvisionApplicationUser(await this.verifyPayload(token));
+  }
+
+  private async verifyPayload(token: string): Promise<BetterAuthPayload> {
     const { issuer, audience } = this.configService.get<AuthConfig>(
       Config.AUTH,
     ).jwt;
@@ -66,7 +93,7 @@ export class AuthService {
       );
     }
 
-    return this.findOrProvisionApplicationUser(payload);
+    return payload;
   }
 
   private async findOrProvisionApplicationUser(payload: BetterAuthPayload) {
@@ -115,6 +142,7 @@ export class AuthService {
     const displayName = payload.name || email.split('@')[0];
     const avatar = payload.picture || payload.image || '';
     const emailVerified = payload.emailVerified === true;
+    const isGuest = payload.isAnonymous === true;
 
     return this.prisma.$transaction(async tx => {
       // Only adopt a pre-existing account by email when Better Auth has
@@ -145,6 +173,7 @@ export class AuthService {
           username,
           betterAuthSubject: subject,
           verified: emailVerified,
+          isGuest,
           provider: 'better-auth',
           UserData: { create: { displayName, avatar } },
           Config: { create: {} },

@@ -25,6 +25,7 @@ export type TestUser = {
 
 type UserOverrides = Partial<Omit<TestUser, 'token'>> & {
   emailVerified?: boolean;
+  isAnonymous?: boolean;
 };
 
 export type TestContext = {
@@ -96,6 +97,7 @@ export async function createTestContext(): Promise<TestContext> {
         email,
         name,
         emailVerified: overrides.emailVerified ?? true,
+        ...(overrides.isAnonymous ? { isAnonymous: true } : {}),
       });
       return { sub, email, name, token };
     },

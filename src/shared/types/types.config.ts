@@ -1,3 +1,5 @@
+import * as registry from '../languages.json';
+
 export enum MODE {
   WORDS = 'WORDS',
   TIME = 'TIME',
@@ -27,8 +29,31 @@ export enum THEME {
   DARK = 'DARK',
 }
 
-export const LANGUAGES = ['english', 'amharic'] as const;
-export type Language = (typeof LANGUAGES)[number];
+/** Shared with the web app (tmcqueen/features/shared/languages.json). */
+type LanguageEntry = {
+  id: string;
+  code: string;
+  name: string;
+  dir: 'ltr' | 'rtl';
+  file: string;
+};
+export const LANGUAGE_INFO: LanguageEntry[] = Array.from(
+  registry as unknown as LanguageEntry[],
+);
+export const LANGUAGES = LANGUAGE_INFO.map(l => l.id);
+export type Language = string;
+
+/** What kind of practice produced a result. */
+export const PRACTICE_KINDS = [
+  'free',
+  'adaptive',
+  'drill',
+  'lesson',
+  'text',
+] as const;
+export type PracticeKind = (typeof PRACTICE_KINDS)[number];
+/** Kinds that count toward personal bests and the leaderboard. */
+export const RANKED_KINDS: PracticeKind[] = ['free', 'adaptive'];
 
 export const TIME_SUBMODES = [15, 30, 60, 120] as const;
 export const WORD_SUBMODES = [25, 50, 100] as const;

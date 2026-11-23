@@ -14,8 +14,12 @@ import {
 import { User } from '@prisma/client';
 import { GetUser } from '../auth/decorator/get-user.decorator';
 import { Public } from '../auth/decorator/public.decorator';
-import { PaginationDto } from '../shared/types/pagination.dto';
-import { CreateRaceDto, InviteDto, UpdateRaceDto } from './dto/create-race.dto';
+import {
+  CreateRaceDto,
+  RaceListQueryDto,
+  InviteDto,
+  UpdateRaceDto,
+} from './dto/create-race.dto';
 import { RaceService } from './race.service';
 
 const clamp = (value: number) => Math.min(Math.max(value, 1), 100);
@@ -36,8 +40,8 @@ export class RaceController {
   /** Public races for guests; signed-in users also see their private ones. */
   @Public()
   @Get()
-  listOpen(@Query() pagination: PaginationDto, @GetUser() user?: User) {
-    return this.raceService.listOpen(pagination, user?.id);
+  listOpen(@Query() query: RaceListQueryDto, @GetUser() user?: User) {
+    return this.raceService.listOpen(query, user?.id);
   }
 
   /** Live counts and the latest winners for the races page. */

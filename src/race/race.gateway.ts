@@ -3,6 +3,7 @@ import {
   HttpException,
   Logger,
   NotFoundException,
+  OnModuleDestroy,
 } from '@nestjs/common';
 import {
   ConnectedSocket,
@@ -25,6 +26,7 @@ import {
   RaceRefDto,
 } from './dto/race-events.dto';
 import { RaceEvents } from './events/race-event.enum';
+import { ProgressBatcher } from './progress-batcher';
 import { RaceService } from './race.service';
 
 type Ack<T> = { ok: true; data: T } | { ok: false; error: string };
@@ -56,8 +58,16 @@ function parse<T extends object>(Dto: new () => T, payload: unknown): T {
  * `{ ok, data | error }`. Race state changes are pushed as `race:state`.
  */
 @WebSocketGateway({ namespace: 'race', transports: ['websocket'] })
-export class RaceGateway implements OnGatewayInit, OnGatewayDisconnect {
+export class RaceGateway
+  implements OnGatewayInit, OnGatewayDisconnect, OnModuleDestroy
+{
   private readonly logger = new Logger(RaceGateway.name);
+  /** Live progress goes out in batches so big races stay cheap. */
+  private readonly batches = new ProgressBatcher((raceId, updates) => {
+    this.server
+      .to(room(raceId))
+      .emit(RaceEvents.PROGRESS_BATCH, { raceId, updates });
+  });
 
   @WebSocketServer()
   server: Namespace;
@@ -76,12 +86,18 @@ export class RaceGateway implements OnGatewayInit, OnGatewayDisconnect {
       next();
     });
 
-    this.races.events.on('state', raceId => void this.broadcastState(raceId));
-    this.races.events.on('progress', (raceId, userId, position, wpm) => {
-      this.server
-        .to(room(raceId))
-        .emit(RaceEvents.PROGRESS, { raceId, userId, position, wpm });
+    this.races.events.on('state', raceId => {
+      // Progress lands before the state that may end the race.
+      this.batches.flushRace(raceId);
+      void this.broadcastState(raceId);
     });
+    this.races.events.on('progress', (raceId, userId, position, wpm) => {
+      this.batches.push(raceId, { userId, position, wpm });
+    });
+  }
+
+  onModuleDestroy() {
+    this.batches.stop();
   }
 
   async handleDisconnect(client: Socket) {

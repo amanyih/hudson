@@ -14,7 +14,17 @@ import {
   MaxLength,
 } from 'class-validator';
 import { LANGUAGES } from '../../shared/types/types.config';
+import { PaginationDto } from '../../shared/types/pagination.dto';
+import { TEMPLATE_IDS } from '../race-templates';
 import { RACE_WORDS_RANGE } from '../../shared/validators/submode';
+
+export const WIN_RULES = [
+  'SCORE',
+  'FIRST_PAST_POST',
+  'PRECISION',
+  'SPEED',
+] as const;
+export type WinRuleId = (typeof WIN_RULES)[number];
 
 const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
@@ -62,6 +72,21 @@ export class CreateRaceDto {
   @ArrayMaxSize(20)
   @IsUUID('4', { each: true })
   invitedUsers: string[] = [];
+  @IsOptional()
+  @IsIn(WIN_RULES)
+  winRule?: WinRuleId;
+
+  /** FIRST_PAST_POST only: minimum accuracy to win on time. */
+  @IsOptional()
+  @IsInt()
+  @Min(50)
+  @Max(100)
+  minAccuracy?: number;
+
+  /** Applies a template's settings (null in an update = mark as custom). */
+  @IsOptional()
+  @IsIn(TEMPLATE_IDS)
+  template?: string | null;
 }
 
 /** Lobby settings the host can change before the start. */
@@ -99,6 +124,22 @@ export class UpdateRaceDto {
   @IsOptional()
   @IsBoolean()
   isPublic?: boolean;
+
+  @IsOptional()
+  @IsIn(WIN_RULES)
+  winRule?: WinRuleId;
+
+  /** FIRST_PAST_POST only: minimum accuracy to win on time. */
+  @IsOptional()
+  @IsInt()
+  @Min(50)
+  @Max(100)
+  minAccuracy?: number;
+
+  /** Applies a template's settings (null in an update = mark as custom). */
+  @IsOptional()
+  @IsIn(TEMPLATE_IDS)
+  template?: string | null;
 }
 
 export class InviteDto {
@@ -106,4 +147,41 @@ export class InviteDto {
   @ArrayMaxSize(20)
   @IsUUID('4', { each: true })
   userIds: string[];
+}
+
+/** Search and filters for the races list. */
+export class RaceListQueryDto extends PaginationDto {
+  /** Race name, host name or @username. */
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(60)
+  q?: string;
+
+  @IsOptional()
+  @IsIn(['open', 'live'])
+  status?: 'open' | 'live';
+
+  @IsOptional()
+  @IsIn(LANGUAGES)
+  language?: string;
+
+  /** A template id, or "custom" for races without one. */
+  @IsOptional()
+  @IsIn([...TEMPLATE_IDS, 'custom'])
+  template?: string;
+
+  @IsOptional()
+  @IsIn(WIN_RULES)
+  winRule?: WinRuleId;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  minWords?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Max(1000)
+  maxWords?: number;
 }
