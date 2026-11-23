@@ -56,7 +56,9 @@ describe('Hudson API (e2e)', () => {
     });
 
     it('does not adopt an existing account through an unverified email', async () => {
-      await ctx.prisma.user.create({ data: { email: 'taken@example.test' } });
+      await ctx.prisma.user.create({
+        data: { email: 'taken@example.test', username: 'taken_user' },
+      });
       const attacker = await ctx.user({
         email: 'taken@example.test',
         emailVerified: false,
@@ -96,26 +98,78 @@ describe('Hudson API (e2e)', () => {
         .set(bearer(user.token))
         .send(practiceResult())
         .expect(201);
-      expect(created.body.data.newBadges.map(b => b.key).sort()).toEqual([
+      // 60 WPM at 97% over 30s: speed tiers up to 60, accuracy, first lap.
+      const keys = created.body.data.newBadges.map(b => b.key).sort();
+      expect(keys).toEqual([
+        'practice_1_test',
+        'practice_30_wpm',
+        'practice_40_wpm',
         'practice_50_wpm',
+        'practice_60_wpm',
         'practice_95_accuracy',
       ]);
+      expect(keys).not.toContain('practice_70_wpm');
 
       const me = (await ctx.http().get('/api/user/me').set(bearer(user.token)))
         .body.data;
+      const badgeXp = me.UserAchievement.reduce(
+        (sum: number, a: { Badge: { xp: number } }) => sum + a.Badge.xp,
+        0,
+      );
       expect(me.UserData).toMatchObject({
         personalBest: 60,
         completedTests: 1,
         timeSpent: 30_000,
-        xp: 10 + 100 + 100,
+        xp: 10 + badgeXp,
       });
-      expect(me.UserAchievement).toHaveLength(2);
+      expect(me.UserAchievement).toHaveLength(keys.length);
 
       const unread = await ctx
         .http()
         .get('/api/notification/unread-count')
         .set(bearer(user.token));
-      expect(unread.body.data.count).toBe(2);
+      expect(unread.body.data.count).toBe(keys.length);
+    });
+
+    it('derives streaks, endurance and friend badges', async () => {
+      const user = await ctx.user();
+      const id = (await ctx.http().get('/api/user/me').set(bearer(user.token)))
+        .body.data.id;
+      // Three consecutive days of results, one of them a 120-second test.
+      for (const [daysAgo, submode] of [
+        [2, 30],
+        [1, 30],
+        [0, 120],
+      ]) {
+        await ctx.prisma.result.create({
+          data: {
+            ...practiceResult({ submode }),
+            keySpacing: [],
+            keyDuration: [],
+            userId: id,
+            createdAt: new Date(Date.now() - daysAgo * 86_400_000),
+          },
+        });
+      }
+      await ctx
+        .http()
+        .post('/api/result')
+        .set(bearer(user.token))
+        .send(practiceResult())
+        .expect(201);
+      const me = (await ctx.http().get('/api/user/me').set(bearer(user.token)))
+        .body.data;
+      const owned = me.UserAchievement.map(
+        (a: { Badge: { key: string } }) => a.Badge.key,
+      );
+      expect(owned).toEqual(
+        expect.arrayContaining(['streak_3', 'endurance_120s']),
+      );
+      expect(owned).not.toContain('streak_7');
+
+      const badges = (await ctx.http().get('/api/badge')).body.data;
+      expect(badges.length).toBeGreaterThanOrEqual(45);
+      expect(badges[0].key).toBe('practice_30_wpm');
     });
 
     it('is idempotent per attempt id', async () => {
@@ -138,15 +192,90 @@ describe('Hudson API (e2e)', () => {
       expect(await ctx.prisma.result.count()).toBe(1);
     });
 
+    it('stores detailed metrics and defaults them for older clients', async () => {
+      const user = await ctx.user();
+      const detailed = (
+        await ctx
+          .http()
+          .post('/api/result')
+          .set(bearer(user.token))
+          .send(
+            practiceResult({
+              consistency: 81.5,
+              burst: 140,
+              charStats: {
+                correct: 120,
+                incorrect: 2,
+                corrected: 3,
+                keystrokes: 125,
+              },
+              wpmSeries: [40, 52, 60],
+              rawSeries: [44, 60, 66],
+              errorSeries: [0, 1, 0],
+            }),
+          )
+          .expect(201)
+      ).body.data;
+      expect(detailed).toMatchObject({
+        consistency: 81.5,
+        burst: 140,
+        charStats: { correct: 120, corrected: 3 },
+        errorSeries: [0, 1, 0],
+      });
+
+      const legacy: Record<string, unknown> = practiceResult();
+      delete legacy.keyDuration;
+      const plain = (
+        await ctx
+          .http()
+          .post('/api/result')
+          .set(bearer(user.token))
+          .send(legacy)
+          .expect(201)
+      ).body.data;
+      expect(plain).toMatchObject({
+        consistency: 0,
+        wpmSeries: [],
+        charStats: null,
+      });
+    });
+
+    it('accepts custom lengths, up to an hour', async () => {
+      const user = await ctx.user();
+      for (const custom of [
+        { mode: 'TIME', submode: 3600, duration: 3_600_000 },
+        { mode: 'WORDS', submode: 7 },
+      ]) {
+        await ctx
+          .http()
+          .post('/api/result')
+          .set(bearer(user.token))
+          .send(practiceResult(custom))
+          .expect(201);
+      }
+      await ctx
+        .http()
+        .patch('/api/configuration/me')
+        .set(bearer(user.token))
+        .send({ time: 600, words: 333 })
+        .expect(200);
+    });
+
     it('rejects invalid and implausible results', async () => {
       const user = await ctx.user();
       for (const bad of [
         { wpm: 900 },
         { accuracy: 101 },
-        { submode: 7 },
+        { submode: 2 },
+        { mode: 'WORDS', submode: 5000 },
+        { submode: 7.5 },
         { testLanguage: 'klingon' },
         { duration: 0 },
         { userId: 'someone-else' },
+        { consistency: 120 },
+        { errorSeries: [1, -1] },
+        { wpmSeries: Array(3661).fill(1) },
+        { charStats: { correct: 1 } },
       ]) {
         await ctx
           .http()
@@ -258,6 +387,22 @@ describe('Hudson API (e2e)', () => {
         .set(bearer(user.token))
         .send({ avatar: 'javascript:alert(1)' })
         .expect(400);
+      for (const avatar of ['preset:ember', 'https://example.com/a.png', '']) {
+        await ctx
+          .http()
+          .patch('/api/user-data/me')
+          .set(bearer(user.token))
+          .send({ avatar })
+          .expect(200);
+      }
+      for (const avatar of ['preset:Bad!', 'http://example.com/a.png']) {
+        await ctx
+          .http()
+          .patch('/api/user-data/me')
+          .set(bearer(user.token))
+          .send({ avatar })
+          .expect(400);
+      }
 
       await ctx
         .http()
@@ -281,42 +426,179 @@ describe('Hudson API (e2e)', () => {
         .http()
         .patch('/api/configuration/me')
         .set(bearer(user.token))
-        .send({ time: 25 })
+        .send({ time: 3 })
         .expect(400);
     });
 
-    it('serves public profiles and badges without login, and searches users', async () => {
+    it('serves public profiles by id or username, and badges without login', async () => {
       const user = await ctx.user({ name: 'Sally Carrera' });
-      const finder = await ctx.user({ name: 'Mater' });
       const me = (await ctx.http().get('/api/user/me').set(bearer(user.token)))
         .body.data;
-      await ctx.http().get('/api/user/me').set(bearer(finder.token));
+      expect(me.username).toBe('sally_carrera');
 
-      const profile = (await ctx.http().get(`/api/user/${me.id}`).expect(200))
-        .body.data;
-      expect(profile.UserData.displayName).toBe('Sally Carrera');
-      expect(profile).not.toHaveProperty('email');
+      for (const handle of [me.id, 'sally_carrera', '@Sally_Carrera']) {
+        const profile = (
+          await ctx
+            .http()
+            .get(`/api/user/${encodeURIComponent(handle)}`)
+            .expect(200)
+        ).body.data;
+        expect(profile.UserData.displayName).toBe('Sally Carrera');
+        expect(profile.username).toBe('sally_carrera');
+        expect(profile).not.toHaveProperty('email');
+      }
+      await ctx.http().get('/api/user/nobody_here').expect(404);
 
       const badges = (await ctx.http().get('/api/badge').expect(200)).body.data;
       expect(badges.length).toBeGreaterThanOrEqual(5);
+    });
 
-      const found = (
+    it('generates unique usernames and lets users change them', async () => {
+      const a = await ctx.user({ name: 'Doc Hudson' });
+      const b = await ctx.user({ name: 'Doc Hudson' });
+      const c = await ctx.user({ name: 'ሰላም', email: 'x1@example.test' });
+      // Sequential: concurrent sign-ups may claim the base name in either order.
+      const usernames: string[] = [];
+      for (const u of [a, b, c]) {
+        usernames.push(
+          (await ctx.http().get('/api/user/me').set(bearer(u.token))).body.data
+            .username,
+        );
+      }
+      const [ua, ub, uc] = usernames;
+      expect(ua).toBe('doc_hudson');
+      expect(ub).toMatch(/^doc_hudson_\d{4}$/);
+      expect(uc).toBe('racer');
+
+      const check = (u: string, token = b.token) =>
+        ctx
+          .http()
+          .get(`/api/user/username-available?u=${encodeURIComponent(u)}`)
+          .set(bearer(token))
+          .then(r => r.body.data);
+      expect(await check('doc_hudson')).toMatchObject({ available: false });
+      expect(await check('doc_hudson', a.token)).toMatchObject({
+        available: true,
+      });
+      expect(await check('no')).toMatchObject({ valid: false });
+      expect(await check('Hudson_Hornet')).toMatchObject({
+        username: 'hudson_hornet',
+        available: true,
+      });
+
+      await ctx
+        .http()
+        .patch('/api/user/me/username')
+        .set(bearer(b.token))
+        .send({ username: 'doc_hudson' })
+        .expect(409);
+      await ctx
+        .http()
+        .patch('/api/user/me/username')
+        .set(bearer(b.token))
+        .send({ username: 'bad name!' })
+        .expect(400);
+      const changed = (
         await ctx
           .http()
-          .get('/api/user/search?q=sally')
-          .set(bearer(finder.token))
+          .patch('/api/user/me/username')
+          .set(bearer(b.token))
+          .send({ username: '@Hudson_Hornet' })
           .expect(200)
       ).body.data;
-      expect(found).toEqual([
-        { id: me.id, displayName: 'Sally Carrera', avatar: '' },
-      ]);
-      const self = (
+      expect(changed.username).toBe('hudson_hornet');
+    });
+
+    it('friend requests, notifications and invite search', async () => {
+      const sally = await ctx.user({ name: 'Sally' });
+      const mater = await ctx.user({ name: 'Mater' });
+      const stranger = await ctx.user({ name: 'Stranger Danger' });
+      const ids: Record<string, string> = {};
+      for (const [key, u] of Object.entries({ sally, mater, stranger })) {
+        ids[key] = (
+          await ctx.http().get('/api/user/me').set(bearer(u.token))
+        ).body.data.id;
+      }
+      const search = (token: string, q: string) =>
+        ctx
+          .http()
+          .get(`/api/user/invite-search?q=${encodeURIComponent(q)}`)
+          .set(bearer(token))
+          .expect(200)
+          .then(r => r.body.data);
+
+      // Strangers are only found by their exact username.
+      expect(await search(mater.token, 'str')).toEqual({
+        friends: [],
+        exact: null,
+      });
+      expect(
+        (await search(mater.token, 'stranger_danger')).exact,
+      ).toMatchObject({ id: ids.stranger, username: 'stranger_danger' });
+      expect((await search(mater.token, 'mater')).exact).toBeNull();
+
+      const sent = (
         await ctx
           .http()
-          .get('/api/user/search?q=mater')
-          .set(bearer(finder.token))
+          .post('/api/friend/request')
+          .set(bearer(mater.token))
+          .send({ username: '@Sally' })
+          .expect(201)
       ).body.data;
-      expect(self).toEqual([]);
+      expect(sent.status).toBe('outgoing');
+      await ctx
+        .http()
+        .post('/api/friend/request')
+        .set(bearer(mater.token))
+        .send({ username: 'mater' })
+        .expect(400);
+
+      const sallyList = (
+        await ctx.http().get('/api/friend').set(bearer(sally.token))
+      ).body.data;
+      expect(sallyList.incoming).toHaveLength(1);
+      expect(sallyList.incoming[0].user.username).toBe('mater');
+      const notes = (
+        await ctx.http().get('/api/notification').set(bearer(sally.token))
+      ).body.data;
+      expect(notes[0]).toMatchObject({
+        title: 'Friend request',
+        targetUrl: '/u/mater',
+      });
+
+      // Only the recipient can accept.
+      await ctx
+        .http()
+        .post(`/api/friend/${sent.friendshipId}/accept`)
+        .set(bearer(stranger.token))
+        .expect(404);
+      await ctx
+        .http()
+        .post(`/api/friend/${sent.friendshipId}/accept`)
+        .set(bearer(sally.token))
+        .expect(201);
+
+      expect(
+        (
+          await ctx
+            .http()
+            .get(`/api/friend/with/${ids.mater}`)
+            .set(bearer(sally.token))
+        ).body.data,
+      ).toEqual({ status: 'friends', friendshipId: sent.friendshipId });
+
+      const friends = await search(mater.token, '');
+      expect(
+        friends.friends.map((f: { username: string }) => f.username),
+      ).toEqual(['sally']);
+      expect((await search(mater.token, 'sa')).friends).toHaveLength(1);
+
+      await ctx
+        .http()
+        .delete(`/api/friend/${sent.friendshipId}`)
+        .set(bearer(sally.token))
+        .expect(200);
+      expect((await search(mater.token, '')).friends).toEqual([]);
     });
 
     it('deleting your account also removes races you host', async () => {

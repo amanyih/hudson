@@ -1,10 +1,6 @@
-import { IsEnum, IsIn, IsOptional } from 'class-validator';
-import {
-  MODE,
-  THEME,
-  TIME_SUBMODES,
-  WORD_SUBMODES,
-} from '../../shared/types/types.config';
+import { IsEnum, IsInt, IsOptional, Max, Min } from 'class-validator';
+import { SUBMODE_RANGE } from '../../shared/validators/submode';
+import { MODE, THEME } from '../../shared/types/types.config';
 
 /** Partial update of the user's practice defaults; omitted fields are kept. */
 export class UpdateConfigurationDto {
@@ -13,11 +9,15 @@ export class UpdateConfigurationDto {
   theme?: THEME;
 
   @IsOptional()
-  @IsIn(WORD_SUBMODES)
+  @IsInt()
+  @Min(SUBMODE_RANGE.WORDS.min)
+  @Max(SUBMODE_RANGE.WORDS.max)
   words?: number;
 
   @IsOptional()
-  @IsIn(TIME_SUBMODES)
+  @IsInt()
+  @Min(SUBMODE_RANGE.TIME.min)
+  @Max(SUBMODE_RANGE.TIME.max)
   time?: number;
 
   @IsOptional()

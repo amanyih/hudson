@@ -5,11 +5,11 @@ import { BADGES } from '../src/badge/badge.definitions';
 const prisma = new PrismaClient();
 
 async function main() {
-  for (const badge of BADGES) {
+  for (const [sort, badge] of BADGES.entries()) {
     await prisma.badge.upsert({
       where: { key: badge.key },
-      create: badge,
-      update: badge,
+      create: { ...badge, sort },
+      update: { ...badge, sort },
     });
   }
 }

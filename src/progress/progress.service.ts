@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Badge, NotificationType, Prisma } from '@prisma/client';
+import { BADGE_DEFINITIONS, Totals } from '../badge/badge.definitions';
 import { PrismaService } from '../prisma/prisma.service';
 
 type Tx = Prisma.TransactionClient;
@@ -9,26 +10,6 @@ export const XP = {
   raceCompleted: 20,
   raceWin: 50,
 } as const;
-
-type Totals = {
-  bestWpm: number;
-  hasAccurateTest: boolean;
-  tests: number;
-  timeSpentMs: number;
-  racesCompleted: number;
-  raceWins: number;
-};
-
-/** Badge key → rule. Keys match src/badge/badge.definitions.ts. */
-const BADGE_RULES: Record<string, (t: Totals) => boolean> = {
-  practice_50_wpm: t => t.bestWpm >= 50,
-  practice_100_wpm: t => t.bestWpm >= 100,
-  practice_95_accuracy: t => t.hasAccurateTest,
-  practice_10_tests: t => t.tests >= 10,
-  practice_60_minutes: t => t.timeSpentMs >= 60 * 60 * 1000,
-  race_first_win: t => t.raceWins >= 1,
-  race_5_wins: t => t.raceWins >= 5,
-};
 
 /**
  * Derives a user's stats, XP and badges from their stored results so the
@@ -48,9 +29,9 @@ export class ProgressService {
   async refreshWithin(tx: Tx, userId: string): Promise<Badge[]> {
     const totals = await this.totals(tx, userId);
 
-    const earnedKeys = Object.entries(BADGE_RULES)
-      .filter(([, rule]) => rule(totals))
-      .map(([key]) => key);
+    const earnedKeys = BADGE_DEFINITIONS.filter(b => b.rule(totals)).map(
+      b => b.key,
+    );
     const badges = earnedKeys.length
       ? await tx.badge.findMany({ where: { key: { in: earnedKeys } } })
       : [];
@@ -102,25 +83,115 @@ export class ProgressService {
   }
 
   private async totals(tx: Tx, userId: string): Promise<Totals> {
-    const [practice, accurate, racesCompleted, raceWins] = await Promise.all([
-      tx.result.aggregate({
-        where: { userId },
-        _max: { wpm: true },
-        _sum: { duration: true },
-        _count: { id: true },
+    const [[practice], days, [races], friends] = await Promise.all([
+      tx.$queryRaw<
+        {
+          tests: bigint;
+          bestWpm: number | null;
+          bestBurst: number | null;
+          timeSpentMs: number | null;
+          accurate95: bigint;
+          accurate98: bigint;
+          flawless: bigint;
+          consistent90: bigint;
+          consistent95: bigint;
+          longTimed: bigint;
+          longWords: bigint;
+          punctuationTests: bigint;
+          numberTests: bigint;
+          amharicTests: bigint;
+          languages: bigint;
+        }[]
+      >`
+        SELECT
+          COUNT(*) AS "tests",
+          MAX("wpm") AS "bestWpm",
+          MAX("burst") AS "bestBurst",
+          SUM("duration") AS "timeSpentMs",
+          COUNT(*) FILTER (WHERE "accuracy" >= 95) AS "accurate95",
+          COUNT(*) FILTER (WHERE "accuracy" >= 98) AS "accurate98",
+          COUNT(*) FILTER (WHERE "accuracy" >= 100 AND "charactersTotal" >= 100) AS "flawless",
+          COUNT(*) FILTER (WHERE "consistency" >= 90) AS "consistent90",
+          COUNT(*) FILTER (WHERE "consistency" >= 95) AS "consistent95",
+          COUNT(*) FILTER (WHERE "mode" = 'TIME' AND "submode" >= 120) AS "longTimed",
+          COUNT(*) FILTER (WHERE "mode" = 'WORDS' AND "submode" >= 100) AS "longWords",
+          COUNT(*) FILTER (WHERE "punctuation") AS "punctuationTests",
+          COUNT(*) FILTER (WHERE "numbers") AS "numberTests",
+          COUNT(*) FILTER (WHERE "testLanguage" = 'amharic') AS "amharicTests",
+          COUNT(DISTINCT "testLanguage") AS "languages"
+        FROM "Result" WHERE "userId" = ${userId}
+      `,
+      tx.$queryRaw<{ day: Date }[]>`
+        SELECT DISTINCT DATE("createdAt") AS "day"
+        FROM "Result" WHERE "userId" = ${userId}
+        ORDER BY "day"
+      `,
+      tx.$queryRaw<
+        {
+          completed: bigint;
+          wins: bigint;
+          podiums: bigint;
+          bestWpm: number | null;
+        }[]
+      >`
+        SELECT
+          COUNT(*) FILTER (WHERE "completionTime" IS NOT NULL) AS "completed",
+          COUNT(*) FILTER (WHERE "isWinner") AS "wins",
+          COUNT(*) FILTER (WHERE "completionTime" IS NOT NULL AND "rank" BETWEEN 1 AND 3) AS "podiums",
+          MAX("wpm") FILTER (WHERE "completionTime" IS NOT NULL) AS "bestWpm"
+        FROM "RaceResult" WHERE "userId" = ${userId}
+      `,
+      tx.friendship.count({
+        where: {
+          status: 'ACCEPTED',
+          OR: [{ requesterId: userId }, { addresseeId: userId }],
+        },
       }),
-      tx.result.count({ where: { userId, accuracy: { gte: 95 } } }),
-      tx.raceResult.count({ where: { userId, completionTime: { not: null } } }),
-      tx.raceResult.count({ where: { userId, isWinner: true } }),
     ]);
 
     return {
-      bestWpm: practice._max.wpm ?? 0,
-      hasAccurateTest: accurate > 0,
-      tests: practice._count.id,
-      timeSpentMs: practice._sum.duration ?? 0,
-      racesCompleted,
-      raceWins,
+      bestWpm: practice.bestWpm ?? 0,
+      bestBurst: practice.bestBurst ?? 0,
+      tests: Number(practice.tests),
+      timeSpentMs: practice.timeSpentMs ?? 0,
+      accurate95: Number(practice.accurate95),
+      accurate98: Number(practice.accurate98),
+      flawless: Number(practice.flawless),
+      consistent90: Number(practice.consistent90),
+      consistent95: Number(practice.consistent95),
+      longTimed: Number(practice.longTimed),
+      longWords: Number(practice.longWords),
+      punctuationTests: Number(practice.punctuationTests),
+      numberTests: Number(practice.numberTests),
+      amharicTests: Number(practice.amharicTests),
+      languages: Number(practice.languages),
+      activeDays: days.length,
+      longestStreak: longestStreak(days.map(d => d.day)),
+      racesCompleted: Number(races.completed),
+      raceWins: Number(races.wins),
+      podiums: Number(races.podiums),
+      bestRaceWpm: races.bestWpm ?? 0,
+      friends,
     };
   }
+}
+
+const DAY = 24 * 60 * 60 * 1000;
+
+/** Longest run of consecutive calendar days (input sorted ascending). */
+export function longestStreak(days: Date[]) {
+  let best = 0;
+  let run = 0;
+  let previous: number | null = null;
+  for (const day of days) {
+    const t = Date.UTC(
+      day.getUTCFullYear(),
+      day.getUTCMonth(),
+      day.getUTCDate(),
+    );
+    run = previous !== null && t - previous === DAY ? run + 1 : 1;
+    best = Math.max(best, run);
+    previous = t;
+  }
+  return best;
 }

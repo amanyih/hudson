@@ -13,18 +13,18 @@ export class BadgeService implements OnApplicationBootstrap {
 
   /** Keep the badge table in sync with the definitions on every boot. */
   async onApplicationBootstrap() {
-    for (const badge of BADGES) {
+    for (const [sort, badge] of BADGES.entries()) {
       await this.prisma.badge.upsert({
         where: { key: badge.key },
-        create: badge,
-        update: badge,
+        create: { ...badge, sort },
+        update: { ...badge, sort },
       });
     }
   }
 
   findAll(): Promise<Badge[]> {
     return this.prisma.badge.findMany({
-      orderBy: [{ type: 'asc' }, { xp: 'asc' }],
+      orderBy: [{ sort: 'asc' }],
     });
   }
 

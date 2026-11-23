@@ -1,15 +1,17 @@
 import {
+  Body,
   Controller,
   Delete,
   Get,
   Param,
-  ParseUUIDPipe,
+  Patch,
   Query,
 } from '@nestjs/common';
 import { User } from '@prisma/client';
 import { GetUser } from '../auth/decorator/get-user.decorator';
 import { Public } from '../auth/decorator/public.decorator';
-import { SearchUserDto } from './dto/search-user.dto';
+import { InviteSearchDto } from './dto/search-user.dto';
+import { UpdateUsernameDto, UsernameQueryDto } from './dto/username.dto';
 import { UserService } from './user.service';
 
 @Controller('user')
@@ -21,10 +23,23 @@ export class UserController {
     return this.userService.getMe(user.id);
   }
 
-  /** Find other players by display name (e.g. to invite them to a race). */
-  @Get('search')
-  search(@Query() query: SearchUserDto, @GetUser() user: User) {
-    return this.userService.search(query.q, query.limit, user.id);
+  @Patch('me/username')
+  updateUsername(@Body() dto: UpdateUsernameDto, @GetUser() user: User) {
+    return this.userService.updateUsername(user.id, dto.username);
+  }
+
+  @Get('username-available')
+  usernameAvailable(@Query() query: UsernameQueryDto, @GetUser() user: User) {
+    return this.userService.usernameAvailable(query.u, user.id);
+  }
+
+  /**
+   * People the caller can invite: friends matching `q`, plus whoever owns the
+   * exact username `q`. Never a directory of strangers.
+   */
+  @Get('invite-search')
+  inviteSearch(@Query() query: InviteSearchDto, @GetUser() user: User) {
+    return this.userService.inviteSearch(user.id, query.q, query.limit);
   }
 
   /** Deletes the caller's game data (results, races, badges). */
@@ -33,9 +48,10 @@ export class UserController {
     return this.userService.remove(user.id);
   }
 
+  /** Public profile by id or by username. */
   @Public()
-  @Get(':id')
-  findOne(@Param('id', ParseUUIDPipe) id: string) {
-    return this.userService.getPublicProfile(id);
+  @Get(':handle')
+  findOne(@Param('handle') handle: string) {
+    return this.userService.getPublicProfile(handle);
   }
 }

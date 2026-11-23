@@ -1,6 +1,7 @@
 import { Transform } from 'class-transformer';
 import {
   IsInt,
+  IsOptional,
   IsString,
   IsUUID,
   Length,
@@ -27,6 +28,16 @@ export class RaceFinishDto extends RaceRefDto {
   @IsString()
   @MaxLength(20_000)
   typedText: string;
+
+  /**
+   * Wrong keystrokes made (and fixed) along the way, for accuracy. Racers must
+   * correct every mistake before finishing, so the text itself is always right.
+   */
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(100_000)
+  mistakes: number = 0;
 }
 
 export class RaceMessageDto extends RaceRefDto {

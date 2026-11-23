@@ -5,6 +5,7 @@ import {
   Delete,
   Get,
   Param,
+  Patch,
   ParseIntPipe,
   ParseUUIDPipe,
   Post,
@@ -14,7 +15,7 @@ import { User } from '@prisma/client';
 import { GetUser } from '../auth/decorator/get-user.decorator';
 import { Public } from '../auth/decorator/public.decorator';
 import { PaginationDto } from '../shared/types/pagination.dto';
-import { CreateRaceDto } from './dto/create-race.dto';
+import { CreateRaceDto, InviteDto, UpdateRaceDto } from './dto/create-race.dto';
 import { RaceService } from './race.service';
 
 const clamp = (value: number) => Math.min(Math.max(value, 1), 100);
@@ -32,17 +33,18 @@ export class RaceController {
     return this.raceService.create(payload, user.id);
   }
 
+  /** Public races for guests; signed-in users also see their private ones. */
+  @Public()
   @Get()
-  listOpen(@Query() pagination: PaginationDto, @GetUser() user: User) {
-    return this.raceService.listOpen(pagination, user.id);
+  listOpen(@Query() pagination: PaginationDto, @GetUser() user?: User) {
+    return this.raceService.listOpen(pagination, user?.id);
   }
 
+  /** Live counts and the latest winners for the races page. */
   @Public()
-  @Get('leaderboard')
-  leaderboard(
-    @Query('limit', new DefaultValuePipe(50), ParseIntPipe) limit: number,
-  ) {
-    return this.raceService.leaderboard(clamp(limit));
+  @Get('pulse')
+  pulse() {
+    return this.raceService.pulse();
   }
 
   @Get('results/me')
@@ -56,6 +58,31 @@ export class RaceController {
   @Get(':id')
   findOne(@Param('id', ParseUUIDPipe) id: string, @GetUser() user: User) {
     return this.raceService.getState(id, user.id);
+  }
+
+  /** Host changes lobby settings (name, length, language, …). */
+  @Patch(':id')
+  update(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateRaceDto,
+    @GetUser() user: User,
+  ) {
+    return this.raceService.update(id, user.id, dto);
+  }
+
+  @Post(':id/invite')
+  invite(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: InviteDto,
+    @GetUser() user: User,
+  ) {
+    return this.raceService.invite(id, user.id, dto.userIds);
+  }
+
+  /** Same settings, same racers: a fresh lobby everyone in the room can join. */
+  @Post(':id/rematch')
+  rematch(@Param('id', ParseUUIDPipe) id: string, @GetUser() user: User) {
+    return this.raceService.rematch(id, user.id);
   }
 
   @Get(':id/messages')

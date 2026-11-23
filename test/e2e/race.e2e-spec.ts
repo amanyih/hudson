@@ -13,7 +13,13 @@ type State = {
   status: string;
   text: string;
   host: { id: string };
-  participants: { id: string; finished: boolean; connected: boolean }[];
+  participants: {
+    id: string;
+    finished: boolean;
+    connected: boolean;
+    place: number | null;
+  }[];
+  rematchId: string | null;
   results: {
     userId: string;
     rank: number;
@@ -21,6 +27,8 @@ type State = {
     accuracy: number;
     completionTime: number | null;
     isWinner: boolean;
+    score: number;
+    mistakes: number;
   }[];
 };
 
@@ -98,7 +106,7 @@ describe('Races (e2e)', () => {
       .http()
       .post('/api/race')
       .set(bearer(host.token))
-      .send({ name: 'Bad', subMode: 30, language: 'english' })
+      .send({ name: 'Bad', subMode: 500, language: 'english' })
       .expect(400);
   });
 
@@ -143,14 +151,15 @@ describe('Races (e2e)', () => {
     expect(partial.ok).toBe(false);
 
     await new Promise(r => setTimeout(r, 400)); // keep WPM human
-    expect(
-      (
-        await emit(hostSocket, 'race:finish', {
-          raceId: race.id,
-          typedText: text,
-        })
-      ).ok,
-    ).toBe(true);
+    const crossed = await emit<State>(hostSocket, 'race:finish', {
+      raceId: race.id,
+      typedText: text,
+    });
+    expect(crossed.ok).toBe(true);
+    // The finishing order is public as soon as someone crosses the line.
+    const placed = crossed.ok ? crossed.data.participants : [];
+    expect(placed.find(p => p.id === hostId)?.place).toBe(1);
+    expect(placed.find(p => p.id === guestId)?.place).toBeNull();
     const again = await emit(hostSocket, 'race:finish', {
       raceId: race.id,
       typedText: text,
@@ -165,12 +174,14 @@ describe('Races (e2e)', () => {
       'race:state',
       s => s.status === 'FINISHED',
     );
+    // Racers may leave mistakes behind; they cost accuracy (and score).
     const typo = 'x' + text.slice(1);
     expect(
       (
         await emit(guestSocket, 'race:finish', {
           raceId: race.id,
           typedText: typo,
+          mistakes: 3,
         })
       ).ok,
     ).toBe(true);
@@ -186,23 +197,34 @@ describe('Races (e2e)', () => {
       expect.objectContaining({ userId: guestId, rank: 2, isWinner: false }),
     ]);
     expect(final.results[1].accuracy).toBeLessThan(100);
+    expect(final.results[1].mistakes).toBe(3);
     expect(final.results[0].wpm).toBeGreaterThan(0);
+    expect(final.results[0].score).toBe(final.results[0].wpm);
 
-    // Winner gets the badge, both get race XP; leaderboard is public.
+    // Winner gets the badge, both get race XP.
     const winner = (
       await ctx.http().get('/api/user/me').set(bearer(host.token))
     ).body.data;
     expect(winner.UserAchievement.map(a => a.Badge.key)).toContain(
       'race_first_win',
     );
-    expect(winner.UserData.xp).toBe(20 + 50 + 100);
+    expect(winner.UserAchievement.map(a => a.Badge.key)).toContain(
+      'race_first_finish',
+    );
+    const badgeXp = winner.UserAchievement.reduce(
+      (sum: number, a: { Badge: { xp: number } }) => sum + a.Badge.xp,
+      0,
+    );
+    expect(winner.UserData.xp).toBe(20 + 50 + badgeXp);
 
-    const board = (await ctx.http().get('/api/race/leaderboard').expect(200))
-      .body.data;
-    expect(board.map(e => [e.displayName, e.wins, e.completedRaces])).toEqual([
-      ['Host', 1, 1],
-      ['Guest', 0, 1],
-    ]);
+    // The races page pulse shows the latest winner (public, no login).
+    const pulse = (await ctx.http().get('/api/race/pulse').expect(200)).body
+      .data;
+    expect(pulse.recent[0]).toMatchObject({
+      raceId: race.id,
+      racers: 2,
+      winner: { id: hostId, displayName: 'Host' },
+    });
 
     const history = (
       await ctx.http().get('/api/race/results/me').set(bearer(guest.token))
@@ -211,6 +233,239 @@ describe('Races (e2e)', () => {
       rank: 2,
       race: { name: 'Piston Cup', racers: 2 },
     });
+
+    // Everyone is told where they placed.
+    const titles = async (user: TestUser) =>
+      (
+        await ctx.http().get('/api/notification').set(bearer(user.token))
+      ).body.data.map((n: { title: string }) => n.title);
+    expect(await titles(host)).toContain('You won "Piston Cup"!');
+    expect(await titles(guest)).toContain('You finished 2nd of 2');
+
+    // Rematch: one new lobby, however many racers ask for it.
+    const rematchState = waitFor<State>(
+      hostSocket,
+      'race:state',
+      s => !!s.rematchId,
+    );
+    const first = (
+      await ctx
+        .http()
+        .post(`/api/race/${race.id}/rematch`)
+        .set(bearer(guest.token))
+        .expect(201)
+    ).body.data;
+    expect(first).toMatchObject({
+      name: 'Piston Cup (rematch)',
+      status: 'WAITING',
+      subMode: 25,
+      invitedUsers: [hostId],
+    });
+    expect((await rematchState).rematchId).toBe(first.id);
+    const second = (
+      await ctx
+        .http()
+        .post(`/api/race/${race.id}/rematch`)
+        .set(bearer(host.token))
+        .expect(201)
+    ).body.data;
+    expect(second.id).toBe(first.id);
+    expect(await titles(host)).toContain('Race invitation');
+  });
+
+  it('creates a race from defaults and lets the host tune the lobby', async () => {
+    const host = await ctx.user({ name: 'Host' });
+    const guest = await ctx.user({ name: 'Guest' });
+    const friend = await ctx.user({ name: 'Friend' });
+    const friendId = (
+      await ctx.http().get('/api/user/me').set(bearer(friend.token))
+    ).body.data.id;
+
+    const race = (
+      await ctx
+        .http()
+        .post('/api/race')
+        .set(bearer(host.token))
+        .send({})
+        .expect(201)
+    ).body.data;
+    expect(race.name).toMatch(/^\w+ [\w ]+$/);
+    expect(race).toMatchObject({
+      subMode: 25,
+      language: 'english',
+      isPublic: true,
+    });
+    const before = await ctx.prisma.race.findUniqueOrThrow({
+      where: { id: race.id },
+    });
+
+    const updated = (
+      await ctx
+        .http()
+        .patch(`/api/race/${race.id}`)
+        .set(bearer(host.token))
+        .send({ name: 'Sunday Cup', subMode: 50, hasPunctuation: true })
+        .expect(200)
+    ).body.data;
+    expect(updated).toMatchObject({
+      name: 'Sunday Cup',
+      subMode: 50,
+      hasPunctuation: true,
+    });
+    const after = await ctx.prisma.race.findUniqueOrThrow({
+      where: { id: race.id },
+    });
+    expect(after.text).not.toBe(before.text);
+    expect(after.text.split(' ')).toHaveLength(50);
+
+    // Renaming alone keeps the text.
+    await ctx
+      .http()
+      .patch(`/api/race/${race.id}`)
+      .set(bearer(host.token))
+      .send({ name: 'Monday Cup' })
+      .expect(200);
+    expect(
+      (await ctx.prisma.race.findUniqueOrThrow({ where: { id: race.id } }))
+        .text,
+    ).toBe(after.text);
+
+    await ctx
+      .http()
+      .patch(`/api/race/${race.id}`)
+      .set(bearer(guest.token))
+      .send({ name: 'Mine now' })
+      .expect(403);
+    await ctx
+      .http()
+      .patch(`/api/race/${race.id}`)
+      .set(bearer(host.token))
+      .send({ subMode: 7 })
+      .expect(400);
+
+    // Invites from the lobby: only racers can invite, and invitees are told.
+    await ctx
+      .http()
+      .post(`/api/race/${race.id}/invite`)
+      .set(bearer(guest.token))
+      .send({ userIds: [friendId] })
+      .expect(403);
+    const invited = (
+      await ctx
+        .http()
+        .post(`/api/race/${race.id}/invite`)
+        .set(bearer(host.token))
+        .send({ userIds: [friendId, friendId] })
+        .expect(201)
+    ).body.data;
+    expect(invited.invitedUsers).toEqual([friendId]);
+    const notes = (
+      await ctx.http().get('/api/notification').set(bearer(friend.token))
+    ).body.data;
+    expect(notes[0]).toMatchObject({
+      title: 'Race invitation',
+      targetUrl: `/typing/race/${race.id}`,
+    });
+  });
+
+  it('watching a race does not join it', async () => {
+    const host = await ctx.user({ name: 'Host' });
+    const visitor = await ctx.user({ name: 'Visitor' });
+    const race = await createRace(host);
+    const socket = await ctx.socket(visitor.token);
+    const watched = await emit<State>(socket, 'race:watch', {
+      raceId: race.id,
+    });
+    expect(watched.ok && watched.data.participants).toHaveLength(1);
+    const joined = await emit<State>(socket, 'race:join', { raceId: race.id });
+    expect(joined.ok && joined.data.participants).toHaveLength(2);
+  });
+
+  it('lists public races to guests without exposing private ones', async () => {
+    const host = await ctx.user({ name: 'Host' });
+    const open = await createRace(host, { name: 'Open Cup' });
+    await createRace(host, { name: 'Secret Cup', isPublic: false });
+
+    const asGuest = (await ctx.http().get('/api/race').expect(200)).body.data;
+    expect(asGuest.map((r: { name: string }) => r.name)).toEqual(['Open Cup']);
+    expect(asGuest[0]).toMatchObject({ id: open.id, participantCount: 1 });
+
+    const asHost = (
+      await ctx.http().get('/api/race').set(bearer(host.token)).expect(200)
+    ).body.data;
+    expect(asHost).toHaveLength(2);
+
+    // Lobbies left waiting for hours drop off the list.
+    await ctx.prisma.race.update({
+      where: { id: open.id },
+      data: { createdAt: new Date(Date.now() - 3 * 60 * 60 * 1000) },
+    });
+    expect(
+      (await ctx.http().get('/api/race').expect(200)).body.data,
+    ).toHaveLength(0);
+    expect(
+      (await ctx.http().get('/api/race/pulse').expect(200)).body.data.open,
+    ).toBe(0);
+    await ctx.prisma.race.update({
+      where: { id: open.id },
+      data: { createdAt: new Date() },
+    });
+
+    // A bad token on a public route is treated as a guest, not an error.
+    const badToken = (
+      await ctx.http().get('/api/race').set(bearer('nope')).expect(200)
+    ).body.data;
+    expect(badToken).toHaveLength(1);
+
+    await ctx
+      .http()
+      .post(`/api/race/${open.id}/rematch`)
+      .set(bearer(host.token))
+      .expect(400);
+  });
+
+  it('ranks by score: a fast but sloppy first finisher can lose', async () => {
+    const { host, guest, race, hostSocket, guestSocket } = await lobby();
+    const hostId = (
+      await ctx.http().get('/api/user/me').set(bearer(host.token))
+    ).body.data.id;
+    const running = await startAndRun(hostSocket, guestSocket, race.id);
+    const text = running.text;
+    const finished = waitFor<State>(
+      hostSocket,
+      'race:state',
+      s => s.status === 'FINISHED',
+    );
+    await new Promise(r => setTimeout(r, 300));
+    // Guest crosses first, but mashed: almost nothing is right.
+    const mashed = Array.from(text)
+      .map((c, i) => (i % 2 ? 'z' : c))
+      .join('');
+    expect(
+      (
+        await emit(guestSocket, 'race:finish', {
+          raceId: race.id,
+          typedText: mashed,
+          mistakes: 0,
+        })
+      ).ok,
+    ).toBe(true);
+    await new Promise(r => setTimeout(r, 400));
+    expect(
+      (
+        await emit(hostSocket, 'race:finish', {
+          raceId: race.id,
+          typedText: text,
+          mistakes: 2,
+        })
+      ).ok,
+    ).toBe(true);
+    const final = await finished;
+    expect(final.results[0]).toMatchObject({ userId: hostId, isWinner: true });
+    expect(final.results[1].score).toBeLessThan(final.results[0].score);
+    // Live finishing order still shows who crossed first.
+    expect(final.participants.find(p => p.id !== hostId)?.place).toBe(1);
+    void guest;
   });
 
   it('finishes without waiting for a racer who disconnected', async () => {

@@ -14,6 +14,7 @@ import { LeaderboardQueryDto } from './dto/leaderboard-query.dto';
 export type LeaderboardEntry = {
   rank: number;
   userId: string;
+  username: string;
   displayName: string;
   avatar: string;
   wpm: number;
@@ -44,7 +45,14 @@ export class ResultService {
         }
       }
 
-      const result = await tx.result.create({ data: { ...dto, userId } });
+      const { charStats, ...fields } = dto;
+      const result = await tx.result.create({
+        data: {
+          ...fields,
+          charStats: charStats ? { ...charStats } : undefined,
+          userId,
+        },
+      });
       const newBadges = await this.progress.refreshWithin(tx, userId);
       return { ...result, newBadges };
     });
@@ -98,9 +106,11 @@ export class ResultService {
       SELECT best.* FROM (
         SELECT DISTINCT ON (r."userId")
           r."userId", r."wpm", r."rawWpm", r."accuracy", r."createdAt",
-          COALESCE(NULLIF(ud."displayName", ''), 'Anonymous') AS "displayName",
+          u."username",
+          COALESCE(NULLIF(ud."displayName", ''), u."username") AS "displayName",
           COALESCE(ud."avatar", '') AS "avatar"
         FROM "Result" r
+        JOIN "User" u ON u."id" = r."userId"
         LEFT JOIN "UserData" ud ON ud."userId" = r."userId"
         WHERE ${Prisma.join(filters, ' AND ')}
         ORDER BY r."userId", r."wpm" DESC, r."accuracy" DESC, r."createdAt" ASC

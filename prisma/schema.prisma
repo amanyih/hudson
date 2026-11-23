@@ -10,6 +10,8 @@ datasource db {
 model User {
   id                String   @id @default(uuid())
   email             String   @unique
+  /// Public handle, lowercase [a-z0-9_]{3,20}. Generated on sign-up, editable.
+  username          String   @unique
   betterAuthSubject String?  @unique
   passwordHash      String?
   googleId          String?  @unique
@@ -27,6 +29,24 @@ model User {
   Race            Race[]
   Notification    Notification[]
   UserAchievement UserAchievement[]
+  FriendRequestsSent     Friendship[] @relation("FriendRequester")
+  FriendRequestsReceived Friendship[] @relation("FriendAddressee")
+}
+
+/// A friend request (PENDING) or friendship (ACCEPTED) between two users.
+model Friendship {
+  id          String       @id @default(uuid())
+  requesterId String
+  addresseeId String
+  status      FriendStatus @default(PENDING)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  requester User @relation("FriendRequester", fields: [requesterId], references: [id], onDelete: Cascade)
+  addressee User @relation("FriendAddressee", fields: [addresseeId], references: [id], onDelete: Cascade)
+
+  @@unique([requesterId, addresseeId])
+  @@index([addresseeId, status])
 }
 
 model Result {
@@ -43,6 +63,16 @@ model Result {
   keySpacing      Float[]
   keyDuration     Float[]
   duration        Float
+  /// 0–100, steadiness of per-second speed.
+  consistency     Float    @default(0)
+  /// Fastest single word, WPM.
+  burst           Float    @default(0)
+  /// { correct, incorrect, corrected, keystrokes }
+  charStats       Json?
+  /// One value per second of the test.
+  wpmSeries       Float[]  @default([])
+  rawSeries       Float[]  @default([])
+  errorSeries     Int[]    @default([])
   attemptId       String?  @unique
   userId          String
   createdAt       DateTime @default(now())
@@ -85,6 +115,8 @@ model Badge {
   icon            String
   xp              Int
   type            BadgeType
+  /// Display order (position in badge.definitions.ts).
+  sort            Int               @default(0)
   UserAchievement UserAchievement[]
 }
 
@@ -119,6 +151,8 @@ model Race {
   startedAt      DateTime?
   endsAt         DateTime?
   isFinished     Boolean    @default(false)
+  /// The follow-up race created from this one, if any.
+  rematchId      String?
   userId         String
 
   RaceResult RaceResult[]
@@ -136,6 +170,10 @@ model RaceResult {
   completionTime Int?
   wpm            Float   @default(0)
   accuracy       Float
+  /// net WPM × accuracy² — decides the winner (see race-scoring.ts).
+  score          Float   @default(0)
+  /// Wrong keystrokes made during the race.
+  mistakes       Int     @default(0)
   rank           Int
   isWinner       Boolean @default(false)
 
@@ -176,6 +214,10 @@ enum BadgeType {
   ACCURACY
   TESTS
   TIME
+  STREAK
+  SKILL
+  RACE
+  SOCIAL
 }
 
 enum Theme {
@@ -196,6 +238,11 @@ enum NotificationType {
   INFO
   SUCCESS
   ALERT
+}
+
+enum FriendStatus {
+  PENDING
+  ACCEPTED
 }
 
 enum Mode {
