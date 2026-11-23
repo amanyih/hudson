@@ -1,4 +1,6 @@
 import {
+  ArrayMaxSize,
+  IsIn,
   IsNumber,
   IsBoolean,
   IsArray,
@@ -6,16 +8,25 @@ import {
   Max,
   IsEnum,
   IsString,
+  IsOptional,
+  IsUUID,
 } from 'class-validator';
-import { MODE, SUBMODE } from '../../shared/types/types.config';
+import { LANGUAGES, MODE, SUBMODE } from '../../shared/types/types.config';
 
 export class CreateResultDto {
+  @IsOptional()
+  @IsUUID()
+  attemptId?: string;
+
+  // Anything faster than this is not human typing.
   @IsNumber()
   @Min(0)
+  @Max(350)
   wpm: number;
 
   @IsNumber()
   @Min(0)
+  @Max(400)
   rawWpm: number;
 
   @IsNumber()
@@ -40,17 +51,22 @@ export class CreateResultDto {
   numbers: boolean;
 
   @IsString()
+  @IsIn(LANGUAGES)
   testLanguage: string;
 
   @IsArray()
+  @ArrayMaxSize(5000)
   @IsNumber({}, { each: true })
   keySpacing: number[];
 
   @IsArray()
+  @ArrayMaxSize(5000)
   @IsNumber({}, { each: true })
   keyDuration: number[];
 
+  /** Milliseconds; at most 10 minutes. */
   @IsNumber()
-  @Min(0)
+  @Min(1)
+  @Max(10 * 60 * 1000)
   duration: number;
 }

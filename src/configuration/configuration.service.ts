@@ -1,109 +1,39 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import { CreateConfigurationDto } from './dto/create-configuration.dto';
-import { UpdateConfigurationDto } from './dto/update-configuration.dto';
-import { PrismaService } from '../prisma/prisma.service';
+import { Injectable } from '@nestjs/common';
 import { Config } from '@prisma/client';
-import { PaginationDto } from '../shared/types/pagination.dto';
+import { PrismaService } from '../prisma/prisma.service';
+import {
+  DEFAULT_CONFIGURATION,
+  UpdateConfigurationDto,
+} from './dto/update-configuration.dto';
 
 @Injectable()
 export class ConfigurationService {
   constructor(private prisma: PrismaService) {}
 
-  async create(
-    createConfigurationDto: CreateConfigurationDto,
-    userId: string,
-  ): Promise<Config> {
-    const existingConfiguration = await this.prisma.config.findFirst({
-      where: {
-        userId,
-      },
+  findMine(userId: string): Promise<Config> {
+    return this.prisma.config.upsert({
+      where: { userId },
+      create: { userId, ...DEFAULT_CONFIGURATION },
+      update: {},
     });
-
-    let configuration: Config;
-
-    if (existingConfiguration) {
-      configuration = await this.prisma.config.update({
-        where: {
-          id: existingConfiguration.id,
-        },
-        data: createConfigurationDto,
-      });
-    } else {
-      configuration = await this.prisma.config.create({
-        data: {
-          ...createConfigurationDto,
-          userId,
-        },
-      });
-    }
-    return configuration;
   }
 
-  async findAll(paginationDto: PaginationDto): Promise<Config[]> {
-    const { page, limit } = paginationDto;
-    const configs = await this.prisma.config.findMany({
-      skip: page * limit,
-      take: limit,
+  updateMine(userId: string, dto: UpdateConfigurationDto): Promise<Config> {
+    const data = Object.fromEntries(
+      Object.entries(dto).filter(([, value]) => value !== undefined),
+    );
+    return this.prisma.config.upsert({
+      where: { userId },
+      create: { userId, ...DEFAULT_CONFIGURATION, ...data },
+      update: data,
     });
-
-    return configs;
   }
 
-  async findOne(id: string): Promise<Config> {
-    const config = await this.prisma.config.findUnique({
-      where: {
-        id: id,
-      },
+  resetMine(userId: string): Promise<Config> {
+    return this.prisma.config.upsert({
+      where: { userId },
+      create: { userId, ...DEFAULT_CONFIGURATION },
+      update: DEFAULT_CONFIGURATION,
     });
-
-    if (!config) {
-      throw new NotFoundException(`Config with id ${id} not found`);
-    }
-
-    return config;
-  }
-
-  async update(
-    id: string,
-    updateConfigurationDto: UpdateConfigurationDto,
-  ): Promise<Config> {
-    await this.findOne(id);
-
-    const config = await this.prisma.config.update({
-      where: {
-        id: id,
-      },
-      data: updateConfigurationDto as unknown as Config,
-    });
-
-    return config;
-  }
-
-  async remove(id: string): Promise<Config> {
-    const existing = await this.findOne(id);
-
-    const newConfig = new CreateConfigurationDto();
-
-    const config = await this.prisma.config.update({
-      where: {
-        id,
-      },
-      data: {
-        ...newConfig,
-        userId: existing.userId,
-      },
-    });
-
-    return config;
-  }
-
-  async createDefaultConfigForUser(userId: string): Promise<Config> {
-    const configuration = await this.prisma.config.create({
-      data: {
-        userId,
-      },
-    });
-
-    return configuration;
   }
 }

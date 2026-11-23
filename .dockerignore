@@ -1,4 +1,14 @@
 node_modules
-.vscode
-*.md
-
+dist
+coverage
+.env
+.env.*
+!.env.example
+.git
+.github
+npm-debug.log*
+pnpm-debug.log*
+Dockerfile
+test
+README.md
+DEPLOYMENT.md

@@ -1,88 +1,208 @@
 import {
+  BadRequestException,
+  HttpException,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
+import {
   ConnectedSocket,
   MessageBody,
+  OnGatewayDisconnect,
+  OnGatewayInit,
   SubscribeMessage,
   WebSocketGateway,
   WebSocketServer,
 } from '@nestjs/websockets';
-import { Server, Socket } from 'socket.io';
-import { RaceService } from './race.service';
-import { ConnectedDto } from './dto/connected.dto';
-import { JoinLobbyDto } from './dto/join-lobby.dto';
+import { plainToInstance } from 'class-transformer';
+import { validateSync } from 'class-validator';
+import { Namespace, Socket } from 'socket.io';
+import { AuthService } from '../auth/auth.service';
+import { socketAuth } from '../auth/socket-auth';
+import {
+  RaceFinishDto,
+  RaceMessageDto,
+  RaceProgressDto,
+  RaceRefDto,
+} from './dto/race-events.dto';
 import { RaceEvents } from './events/race-event.enum';
-import { StartRaceDto } from './dto/start-race.dto';
-import { UpdateTypingProgress } from './dto/update-typing-progress.dto';
-import { ExtendStartTimeDto } from './dto/extend-start-time.dto';
-import { RaceResultService } from '../race-result/race-result.service';
-import { EndRaceDto } from './dto/end-race.dto';
-import { UseFilters } from '@nestjs/common';
-import { WebScoketExceptionFilter } from '../filters/websocket-exception.filter';
+import { RaceService } from './race.service';
 
-@UseFilters(new WebScoketExceptionFilter())
+type Ack<T> = { ok: true; data: T } | { ok: false; error: string };
+
+type SocketData = {
+  user: { id: string };
+  /** Races this socket is present in as a racer. */
+  races: Set<string>;
+};
+
+const room = (raceId: string) => `race:${raceId}`;
+
+function parse<T extends object>(Dto: new () => T, payload: unknown): T {
+  const instance = plainToInstance(Dto, payload ?? {});
+  const errors = validateSync(instance, {
+    whitelist: true,
+    forbidNonWhitelisted: true,
+  });
+  if (errors.length) {
+    const messages = errors.flatMap(e => Object.values(e.constraints ?? {}));
+    throw new BadRequestException(messages.join(', '));
+  }
+  return instance;
+}
+
+/**
+ * Real-time race channel. Clients authenticate with a Better Auth JWT in
+ * `auth.token`; every event is validated and acknowledged with
+ * `{ ok, data | error }`. Race state changes are pushed as `race:state`.
+ */
 @WebSocketGateway({ namespace: 'race', transports: ['websocket'] })
-export class RaceGateway {
+export class RaceGateway implements OnGatewayInit, OnGatewayDisconnect {
+  private readonly logger = new Logger(RaceGateway.name);
+
   @WebSocketServer()
-  server: Server;
+  server: Namespace;
 
   constructor(
-    private readonly raceService: RaceService,
-    private readonly raceResultService: RaceResultService,
+    private readonly races: RaceService,
+    private readonly auth: AuthService,
   ) {}
 
-  onConnection(
-    @MessageBody() payload: ConnectedDto,
-    @ConnectedSocket() client: Socket,
-  ) {
-    console.log('client connected', payload);
-    client.join(payload.userId);
-  }
+  afterInit(namespace: Namespace) {
+    // Authenticate before the connection is accepted, so no event can arrive
+    // from an unauthenticated socket.
+    namespace.use(socketAuth(this.auth));
+    namespace.use((socket, next) => {
+      socket.data.races = new Set<string>();
+      next();
+    });
 
-  @SubscribeMessage(RaceEvents.JOIN_RACE)
-  async joinLobby(@MessageBody() payload: JoinLobbyDto) {
-    const { userId, raceId } = payload;
-
-    const participants = await this.raceService.joinRace(userId, raceId);
-
-    this.sendToRoom(raceId, RaceEvents.UPDATE_PARTICIPANTS, participants);
-  }
-
-  @SubscribeMessage(RaceEvents.START_RACE)
-  async startRace(@MessageBody() payload: StartRaceDto) {
-    const { raceId } = payload;
-
-    const updatedRace = await this.raceService.startRace(raceId);
-
-    this.sendToRoom(raceId, RaceEvents.START_COUNTDOWN, updatedRace);
-  }
-
-  @SubscribeMessage(RaceEvents.TYPING_PROGRESS)
-  async updateTypingProgress(@MessageBody() payload: UpdateTypingProgress) {
-    const { raceId, charIndex, wordIndex, userId } = payload;
-
-    this.sendToRoom(raceId, RaceEvents.TYPING_PROGRESS, {
-      raceId,
-      charIndex,
-      wordIndex,
-      userId,
+    this.races.events.on('state', raceId => void this.broadcastState(raceId));
+    this.races.events.on('progress', (raceId, userId, position, wpm) => {
+      this.server
+        .to(room(raceId))
+        .emit(RaceEvents.PROGRESS, { raceId, userId, position, wpm });
     });
   }
 
-  @SubscribeMessage(RaceEvents.EXTEND_START_TIME)
-  async extendStartTime(@MessageBody() payload: ExtendStartTimeDto) {
-    const { id, duration } = payload;
-
-    const updatedRace = this.raceService.extendStartTime(id, duration);
-
-    this.sendToRoom(id, RaceEvents.EXTEND_START_TIME, updatedRace);
+  async handleDisconnect(client: Socket) {
+    const data = client.data as SocketData | undefined;
+    if (!data?.races) return;
+    for (const raceId of data.races) {
+      await this.races
+        .disconnected(raceId, data.user.id)
+        .catch(error =>
+          this.logger.error(`Disconnect handling failed for ${raceId}`, error),
+        );
+    }
   }
 
-  @SubscribeMessage(RaceEvents.END_RACE)
-  async endRace(@MessageBody() payload: EndRaceDto) {
-    const raceResults = await this.raceService.endRace(payload);
-
-    this.sendToRoom(payload.raceId, RaceEvents.BROADCAST_RESULTS, raceResults);
+  @SubscribeMessage(RaceEvents.JOIN)
+  join(@MessageBody() payload: unknown, @ConnectedSocket() client: Socket) {
+    return this.run(async () => {
+      const { raceId } = parse(RaceRefDto, payload);
+      const { user, races } = client.data as SocketData;
+      const state = await this.races.join(raceId, user.id);
+      await client.join(room(raceId));
+      if (
+        !races.has(raceId) &&
+        state.participants.some(p => p.id === user.id)
+      ) {
+        races.add(raceId);
+        this.races.connected(raceId, user.id);
+        void this.broadcastState(raceId);
+      }
+      return this.races.snapshot(raceId);
+    });
   }
-  sendToRoom(raceId: string, event: RaceEvents, data: any) {
-    this.server.to(raceId).emit(event, data);
+
+  @SubscribeMessage(RaceEvents.LEAVE)
+  leave(@MessageBody() payload: unknown, @ConnectedSocket() client: Socket) {
+    return this.run(async () => {
+      const { raceId } = parse(RaceRefDto, payload);
+      const { user, races } = client.data as SocketData;
+      await client.leave(room(raceId));
+      await this.races.leave(raceId, user.id);
+      if (races.delete(raceId)) {
+        await this.races.disconnected(raceId, user.id);
+      }
+      return true;
+    });
+  }
+
+  @SubscribeMessage(RaceEvents.START)
+  start(@MessageBody() payload: unknown, @ConnectedSocket() client: Socket) {
+    return this.run(async () => {
+      const { raceId } = parse(RaceRefDto, payload);
+      return this.races.start(raceId, (client.data as SocketData).user.id);
+    });
+  }
+
+  @SubscribeMessage(RaceEvents.PROGRESS)
+  progress(@MessageBody() payload: unknown, @ConnectedSocket() client: Socket) {
+    return this.run(async () => {
+      const { raceId, position } = parse(RaceProgressDto, payload);
+      await this.races.reportProgress(
+        raceId,
+        (client.data as SocketData).user.id,
+        position,
+      );
+      return true;
+    });
+  }
+
+  @SubscribeMessage(RaceEvents.FINISH)
+  finish(@MessageBody() payload: unknown, @ConnectedSocket() client: Socket) {
+    return this.run(async () => {
+      const { raceId, typedText } = parse(RaceFinishDto, payload);
+      return this.races.finish(
+        raceId,
+        (client.data as SocketData).user.id,
+        typedText,
+      );
+    });
+  }
+
+  @SubscribeMessage(RaceEvents.MESSAGE)
+  message(@MessageBody() payload: unknown, @ConnectedSocket() client: Socket) {
+    return this.run(async () => {
+      const { raceId, content } = parse(RaceMessageDto, payload);
+      const message = await this.races.postMessage(
+        raceId,
+        (client.data as SocketData).user.id,
+        content,
+      );
+      this.server.to(room(raceId)).emit(RaceEvents.MESSAGE, message);
+      return message;
+    });
+  }
+
+  private async broadcastState(raceId: string) {
+    try {
+      const state = await this.races.snapshot(raceId);
+      this.server.to(room(raceId)).emit(RaceEvents.STATE, state);
+    } catch (error) {
+      if (error instanceof NotFoundException) return; // race was deleted
+      this.logger.error(`Broadcasting state for ${raceId} failed`, error);
+    }
+  }
+
+  private async run<T>(handler: () => Promise<T>): Promise<Ack<T>> {
+    try {
+      return { ok: true, data: await handler() };
+    } catch (error) {
+      if (error instanceof HttpException) {
+        const body = error.getResponse();
+        const message =
+          typeof body === 'object' && body && 'message' in body
+            ? body['message']
+            : body;
+        return {
+          ok: false,
+          error: Array.isArray(message) ? message.join(', ') : String(message),
+        };
+      }
+      this.logger.error('Race socket handler failed', error);
+      return { ok: false, error: 'Something went wrong' };
+    }
   }
 }

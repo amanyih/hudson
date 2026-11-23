@@ -8,13 +8,14 @@ const createUserSelect = (): UserFields => {
   const userFields: UserFields = {
     id: true,
     email: true,
+    betterAuthSubject: false,
     passwordHash: false,
     createdAt: true,
     updatedAt: true,
-    googleId: true,
+    googleId: false,
     provider: true,
     verified: true,
-    badges: true,
+    badges: false,
     isPremium: true,
   };
   return userFields;

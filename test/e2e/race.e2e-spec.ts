@@ -1,0 +1,359 @@
+import { Socket } from 'socket.io-client';
+import {
+  bearer,
+  createTestContext,
+  emit,
+  TestContext,
+  TestUser,
+  waitFor,
+} from './helpers';
+
+type State = {
+  id: string;
+  status: string;
+  text: string;
+  host: { id: string };
+  participants: { id: string; finished: boolean; connected: boolean }[];
+  results: {
+    userId: string;
+    rank: number;
+    wpm: number;
+    accuracy: number;
+    completionTime: number | null;
+    isWinner: boolean;
+  }[];
+};
+
+describe('Races (e2e)', () => {
+  let ctx: TestContext;
+
+  beforeAll(async () => {
+    ctx = await createTestContext();
+  });
+  beforeEach(() => ctx.reset());
+  afterAll(() => ctx.close());
+
+  async function createRace(
+    host: TestUser,
+    body: Record<string, unknown> = {},
+  ) {
+    const res = await ctx
+      .http()
+      .post('/api/race')
+      .set(bearer(host.token))
+      .send({ name: 'Piston Cup', subMode: 25, language: 'english', ...body })
+      .expect(201);
+    return res.body.data as State;
+  }
+
+  /** Host + one guest connected and joined, race not yet started. */
+  async function lobby() {
+    const host = await ctx.user({ name: 'Host' });
+    const guest = await ctx.user({ name: 'Guest' });
+    const race = await createRace(host);
+    const hostSocket = await ctx.socket(host.token);
+    const guestSocket = await ctx.socket(guest.token);
+    expect((await emit(hostSocket, 'race:join', { raceId: race.id })).ok).toBe(
+      true,
+    );
+    const joined = await emit<State>(guestSocket, 'race:join', {
+      raceId: race.id,
+    });
+    expect(joined.ok).toBe(true);
+    return { host, guest, race, hostSocket, guestSocket };
+  }
+
+  async function startAndRun(
+    hostSocket: Socket,
+    guestSocket: Socket,
+    raceId: string,
+  ) {
+    const running = waitFor<State>(
+      guestSocket,
+      'race:state',
+      s => s.status === 'RUNNING',
+    );
+    const started = await emit<State>(hostSocket, 'race:start', { raceId });
+    expect(started.ok && started.data.status).toBe('COUNTDOWN');
+    return running;
+  }
+
+  it('rejects unauthenticated sockets', async () => {
+    await expect(ctx.socket('garbage')).rejects.toThrow('Unauthorized');
+  });
+
+  it('creates races with real text that is hidden until the countdown', async () => {
+    const host = await ctx.user();
+    const race = await createRace(host, {
+      subMode: 50,
+      hasNumbers: true,
+      hasPunctuation: true,
+    });
+    expect(race.status).toBe('WAITING');
+    expect(race.text).toBe('');
+    const stored = await ctx.prisma.race.findUnique({ where: { id: race.id } });
+    expect(stored.text.split(' ')).toHaveLength(50);
+
+    await ctx
+      .http()
+      .post('/api/race')
+      .set(bearer(host.token))
+      .send({ name: 'Bad', subMode: 30, language: 'english' })
+      .expect(400);
+  });
+
+  it('runs a full race: lobby, countdown, live progress, server-scored results', async () => {
+    const { race, host, guest, hostSocket, guestSocket } = await lobby();
+    const hostId = (
+      await ctx.prisma.user.findFirst({
+        where: { betterAuthSubject: host.sub },
+      })
+    ).id;
+    const guestId = (
+      await ctx.prisma.user.findFirst({
+        where: { betterAuthSubject: guest.sub },
+      })
+    ).id;
+
+    const notHost = await emit(guestSocket, 'race:start', { raceId: race.id });
+    expect(notHost).toEqual({
+      ok: false,
+      error: 'Only the host can start this race',
+    });
+
+    const running = await startAndRun(hostSocket, guestSocket, race.id);
+    const text = running.text;
+    expect(text.split(' ')).toHaveLength(25);
+    expect(running.participants.map(p => p.connected)).toEqual([true, true]);
+
+    // Live progress is relayed to the room.
+    const seen = waitFor(
+      hostSocket,
+      'race:progress',
+      p => p.userId === guestId,
+    );
+    await emit(guestSocket, 'race:progress', { raceId: race.id, position: 10 });
+    expect(await seen).toMatchObject({ position: 10 });
+
+    // Partial text is refused; the host finishes perfectly, the guest with typos.
+    const partial = await emit(hostSocket, 'race:finish', {
+      raceId: race.id,
+      typedText: 'abc',
+    });
+    expect(partial.ok).toBe(false);
+
+    await new Promise(r => setTimeout(r, 400)); // keep WPM human
+    expect(
+      (
+        await emit(hostSocket, 'race:finish', {
+          raceId: race.id,
+          typedText: text,
+        })
+      ).ok,
+    ).toBe(true);
+    const again = await emit(hostSocket, 'race:finish', {
+      raceId: race.id,
+      typedText: text,
+    });
+    expect(again).toEqual({
+      ok: false,
+      error: 'You already finished this race',
+    });
+
+    const finished = waitFor<State>(
+      hostSocket,
+      'race:state',
+      s => s.status === 'FINISHED',
+    );
+    const typo = 'x' + text.slice(1);
+    expect(
+      (
+        await emit(guestSocket, 'race:finish', {
+          raceId: race.id,
+          typedText: typo,
+        })
+      ).ok,
+    ).toBe(true);
+    const final = await finished;
+
+    expect(final.results).toEqual([
+      expect.objectContaining({
+        userId: hostId,
+        rank: 1,
+        isWinner: true,
+        accuracy: 100,
+      }),
+      expect.objectContaining({ userId: guestId, rank: 2, isWinner: false }),
+    ]);
+    expect(final.results[1].accuracy).toBeLessThan(100);
+    expect(final.results[0].wpm).toBeGreaterThan(0);
+
+    // Winner gets the badge, both get race XP; leaderboard is public.
+    const winner = (
+      await ctx.http().get('/api/user/me').set(bearer(host.token))
+    ).body.data;
+    expect(winner.UserAchievement.map(a => a.Badge.key)).toContain(
+      'race_first_win',
+    );
+    expect(winner.UserData.xp).toBe(20 + 50 + 100);
+
+    const board = (await ctx.http().get('/api/race/leaderboard').expect(200))
+      .body.data;
+    expect(board.map(e => [e.displayName, e.wins, e.completedRaces])).toEqual([
+      ['Host', 1, 1],
+      ['Guest', 0, 1],
+    ]);
+
+    const history = (
+      await ctx.http().get('/api/race/results/me').set(bearer(guest.token))
+    ).body.data;
+    expect(history[0]).toMatchObject({
+      rank: 2,
+      race: { name: 'Piston Cup', racers: 2 },
+    });
+  });
+
+  it('finishes without waiting for a racer who disconnected', async () => {
+    const { race, hostSocket, guestSocket } = await lobby();
+    const running = await startAndRun(hostSocket, guestSocket, race.id);
+
+    await emit(guestSocket, 'race:progress', { raceId: race.id, position: 5 });
+    guestSocket.disconnect();
+    await new Promise(r => setTimeout(r, 400));
+
+    const finished = waitFor<State>(
+      hostSocket,
+      'race:state',
+      s => s.status === 'FINISHED',
+    );
+    await emit(hostSocket, 'race:finish', {
+      raceId: race.id,
+      typedText: running.text,
+    });
+    const final = await finished;
+    expect(final.results.map(r => [r.rank, r.completionTime === null])).toEqual(
+      [
+        [1, false],
+        [2, true],
+      ],
+    );
+  });
+
+  it('ends at the deadline even if nobody finishes', async () => {
+    const { race, hostSocket, guestSocket } = await lobby();
+    await startAndRun(hostSocket, guestSocket, race.id);
+    const final = await waitFor<State>(
+      hostSocket,
+      'race:state',
+      s => s.status === 'FINISHED',
+      10_000,
+    );
+    expect(final.results).toHaveLength(2);
+    expect(
+      final.results.every(r => r.completionTime === null && !r.isWinner),
+    ).toBe(true);
+  });
+
+  it('rejects implausibly fast finishes', async () => {
+    const { race, hostSocket, guestSocket } = await lobby();
+    const running = await startAndRun(hostSocket, guestSocket, race.id);
+    const res = await emit(hostSocket, 'race:finish', {
+      raceId: race.id,
+      typedText: running.text,
+    });
+    expect(res).toEqual({ ok: false, error: 'Result rejected as implausible' });
+  });
+
+  it('broadcasts chat with names to the room', async () => {
+    const { race, hostSocket, guestSocket } = await lobby();
+    const received = waitFor(hostSocket, 'race:message');
+    const sent = await emit(guestSocket, 'race:message', {
+      raceId: race.id,
+      content: '  ka-chow  ',
+    });
+    expect(sent.ok).toBe(true);
+    expect(await received).toMatchObject({
+      content: 'ka-chow',
+      displayName: 'Guest',
+    });
+
+    const empty = await emit(guestSocket, 'race:message', {
+      raceId: race.id,
+      content: '   ',
+    });
+    expect(empty.ok).toBe(false);
+  });
+
+  it('keeps private races private and lets guests leave the lobby', async () => {
+    const host = await ctx.user();
+    const friend = await ctx.user({ name: 'Friend' });
+    const stranger = await ctx.user();
+    const friendId = (
+      await ctx.http().get('/api/user/me').set(bearer(friend.token))
+    ).body.data.id;
+    await ctx.http().get('/api/user/me').set(bearer(stranger.token));
+
+    const race = await createRace(host, {
+      isPublic: false,
+      invitedUsers: [friendId],
+    });
+    await ctx
+      .http()
+      .get(`/api/race/${race.id}`)
+      .set(bearer(stranger.token))
+      .expect(404);
+    const strangerSocket = await ctx.socket(stranger.token);
+    expect(
+      (await emit(strangerSocket, 'race:join', { raceId: race.id })).ok,
+    ).toBe(false);
+    expect(
+      (await ctx.http().get('/api/race').set(bearer(stranger.token))).body.data,
+    ).toEqual([]);
+
+    const invites = (
+      await ctx.http().get('/api/notification').set(bearer(friend.token))
+    ).body.data;
+    expect(invites[0]).toMatchObject({
+      title: 'Race invitation',
+      targetUrl: `/typing/race/${race.id}`,
+    });
+
+    const friendSocket = await ctx.socket(friend.token);
+    const joined = await emit<State>(friendSocket, 'race:join', {
+      raceId: race.id,
+    });
+    expect(joined.ok && joined.data.participants).toHaveLength(2);
+    await emit(friendSocket, 'race:leave', { raceId: race.id });
+    const after = (
+      await ctx.http().get(`/api/race/${race.id}`).set(bearer(host.token))
+    ).body.data;
+    expect(after.participants).toHaveLength(1);
+
+    await ctx
+      .http()
+      .delete(`/api/race/${race.id}`)
+      .set(bearer(friend.token))
+      .expect(403);
+    const cancelled = await ctx
+      .http()
+      .delete(`/api/race/${race.id}`)
+      .set(bearer(host.token))
+      .expect(200);
+    expect(cancelled.body.data.status).toBe('CANCELLED');
+  });
+
+  it('validates socket payloads', async () => {
+    const user = await ctx.user();
+    const socket = await ctx.socket(user.token);
+    expect(
+      await emit(socket, 'race:join', { raceId: 'not-a-uuid' }),
+    ).toMatchObject({ ok: false });
+    expect(await emit(socket, 'race:join', null)).toMatchObject({ ok: false });
+    expect(
+      await emit(socket, 'race:progress', {
+        raceId: '6f1c2b0e-3a43-4a7a-9f3e-1d2c3b4a5e6f',
+        position: -1,
+      }),
+    ).toMatchObject({ ok: false });
+  });
+});

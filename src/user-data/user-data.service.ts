@@ -1,70 +1,29 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import { CreateUserDataDto } from './dto/create-user-data.dto';
-import { UpdateUserDataDto } from './dto/update-user-data.dto';
-import { PrismaService } from '../prisma/prisma.service';
+import { Injectable } from '@nestjs/common';
 import { UserData } from '@prisma/client';
+import { PrismaService } from '../prisma/prisma.service';
+import { UpdateUserDataDto } from './dto/update-user-data.dto';
 
 @Injectable()
 export class UserDataService {
   constructor(private prisma: PrismaService) {}
 
-  async create(
-    createUserDataDto: CreateUserDataDto,
-    userId: string,
-  ): Promise<UserData> {
-    const userData = await this.prisma.userData.create({
-      data: {
-        ...createUserDataDto,
-        userId,
-      },
+  findMine(userId: string): Promise<UserData> {
+    return this.prisma.userData.upsert({
+      where: { userId },
+      create: { userId },
+      update: {},
     });
-    return userData;
   }
 
-  async findAll(): Promise<UserData[]> {
-    const userData = await this.prisma.userData.findMany();
-    return userData;
-  }
-
-  async findOne(id: string): Promise<UserData> {
-    const userData = await this.prisma.userData.findUnique({
-      where: {
-        id,
-      },
+  /** Applies only the fields present in the request. */
+  updateMine(userId: string, dto: UpdateUserDataDto): Promise<UserData> {
+    const data = Object.fromEntries(
+      Object.entries(dto).filter(([, value]) => value !== undefined),
+    );
+    return this.prisma.userData.upsert({
+      where: { userId },
+      create: { userId, ...data },
+      update: data,
     });
-
-    if (!userData) {
-      throw new NotFoundException(`UserData with id ${id} not found`);
-    }
-
-    return userData;
-  }
-
-  async update(
-    id: string,
-    updateUserDataDto: UpdateUserDataDto,
-  ): Promise<UserData> {
-    await this.findOne(id);
-
-    const userData = await this.prisma.userData.update({
-      where: {
-        id,
-      },
-      data: updateUserDataDto,
-    });
-
-    return userData;
-  }
-
-  async remove(id: string): Promise<boolean> {
-    await this.findOne(id);
-
-    await this.prisma.userData.delete({
-      where: {
-        id,
-      },
-    });
-
-    return true;
   }
 }

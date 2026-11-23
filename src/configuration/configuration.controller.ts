@@ -1,52 +1,25 @@
-import {
-  Controller,
-  Get,
-  Post,
-  Body,
-  Patch,
-  Param,
-  Delete,
-  Query,
-} from '@nestjs/common';
-import { ConfigurationService } from './configuration.service';
-import { CreateConfigurationDto } from './dto/create-configuration.dto';
-import { UpdateConfigurationDto } from './dto/update-configuration.dto';
-import { PaginationDto } from '../shared/types/pagination.dto';
-import { GetUser } from '../auth/decorator/get-user.decorator';
+import { Body, Controller, Delete, Get, Patch } from '@nestjs/common';
 import { User } from '@prisma/client';
+import { GetUser } from '../auth/decorator/get-user.decorator';
+import { ConfigurationService } from './configuration.service';
+import { UpdateConfigurationDto } from './dto/update-configuration.dto';
 
 @Controller('configuration')
 export class ConfigurationController {
   constructor(private readonly configurationService: ConfigurationService) {}
 
-  @Post()
-  create(
-    @Body() createConfigurationDto: CreateConfigurationDto,
-    @GetUser() user: User,
-  ) {
-    return this.configurationService.create(createConfigurationDto, user.id);
+  @Get('me')
+  findMine(@GetUser() user: User) {
+    return this.configurationService.findMine(user.id);
   }
 
-  @Get()
-  findAll(@Query() paginationDto: PaginationDto) {
-    return this.configurationService.findAll(paginationDto);
+  @Patch('me')
+  update(@Body() dto: UpdateConfigurationDto, @GetUser() user: User) {
+    return this.configurationService.updateMine(user.id, dto);
   }
 
-  @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.configurationService.findOne(id);
-  }
-
-  @Patch(':id')
-  update(
-    @Param('id') id: string,
-    @Body() updateConfigurationDto: UpdateConfigurationDto,
-  ) {
-    return this.configurationService.update(id, updateConfigurationDto);
-  }
-
-  @Delete(':id')
-  remove(@Param('id') id: string) {
-    return this.configurationService.remove(id);
+  @Delete('me')
+  reset(@GetUser() user: User) {
+    return this.configurationService.resetMine(user.id);
   }
 }

@@ -1,193 +1,796 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  OnApplicationBootstrap,
+  OnModuleDestroy,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { NotificationType, Prisma, Race, RaceStatus } from '@prisma/client';
+import { EventEmitter } from 'node:events';
+import { NotificationService } from '../notification/notification.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { CreateRaceDto } from './dto/create-race.dto';
-import { Race, RaceResult } from '@prisma/client';
+import { ProgressService } from '../progress/progress.service';
+import { Config, RaceConfig } from '../shared/types/config.type';
+import { Language } from '../shared/types/types.config';
 import { PaginationDto } from '../shared/types/pagination.dto';
-import { UpdateRaceDto } from './dto/update-race.dto';
-import { RaceResultService } from '../race-result/race-result.service';
-import { EndRaceDto, ParticipantResultDto } from './dto/end-race.dto';
-import { CreateRaceResultDto } from '../race-result/dto/create-race-result.dto';
+import { CreateRaceDto } from './dto/create-race.dto';
+import { RaceTextService } from './race-text.service';
+
+/** Finishes arriving slightly after the deadline (network latency) count. */
+const DEADLINE_GRACE_MS = 2_000;
+
+type Profile = { id: string; displayName: string; avatar: string };
+
+export type RaceParticipantState = Profile & {
+  position: number;
+  wpm: number;
+  finished: boolean;
+  connected: boolean;
+};
+
+export type RaceResultState = {
+  userId: string;
+  displayName: string;
+  avatar: string;
+  rank: number;
+  wpm: number;
+  accuracy: number;
+  completionTime: number | null;
+  isWinner: boolean;
+};
+
+export type RaceState = {
+  id: string;
+  name: string;
+  description: string | null;
+  status: RaceStatus;
+  subMode: number;
+  language: string;
+  hasNumbers: boolean;
+  hasPunctuation: boolean;
+  isPublic: boolean;
+  /** Hidden until the countdown starts so it can't be pre-practised. */
+  text: string;
+  host: Profile;
+  participants: RaceParticipantState[];
+  invitedUsers: string[];
+  startTime: string | null;
+  endsAt: string | null;
+  serverTime: string;
+  results: RaceResultState[];
+  createdAt: string;
+};
+
+export type RaceListItem = {
+  id: string;
+  name: string;
+  description: string | null;
+  status: RaceStatus;
+  subMode: number;
+  language: string;
+  isPublic: boolean;
+  hasNumbers: boolean;
+  hasPunctuation: boolean;
+  host: Profile;
+  participantCount: number;
+  createdAt: Date;
+};
+
+/** Events the gateway relays to sockets. */
+export interface RaceServiceEvents {
+  state: [raceId: string];
+  progress: [raceId: string, userId: string, position: number, wpm: number];
+}
 
 @Injectable()
-export class RaceService {
+export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
+  private readonly logger = new Logger(RaceService.name);
+  readonly events = new EventEmitter<RaceServiceEvents>();
+
+  /** Live typing position per race and user (not persisted). */
+  private progress = new Map<string, Map<string, number>>();
+  /** Open socket count per race and user, maintained by the gateway. */
+  private presence = new Map<string, Map<string, number>>();
+  private timers = new Map<string, NodeJS.Timeout[]>();
+
   constructor(
     private prisma: PrismaService,
-    private raceResultService: RaceResultService,
+    private progressService: ProgressService,
+    private text: RaceTextService,
+    private config: ConfigService,
+    private notifications: NotificationService,
   ) {}
 
-  async create(data: CreateRaceDto, userId: string): Promise<Race> {
-    const race = await this.prisma.race.create({
-      data: {
-        ...data,
-        userId,
-      },
-    });
-    return race;
+  private get raceConfig() {
+    return this.config.get<RaceConfig>(Config.RACE);
   }
 
-  async findAll(pagination: PaginationDto, userId: string): Promise<Race[]> {
-    const { page, limit } = pagination;
+  // ---------------------------------------------------------------- lifecycle
 
+  /** Re-arm timers for races that were in flight when the server stopped. */
+  async onApplicationBootstrap() {
+    const inFlight = await this.prisma.race.findMany({
+      where: { status: { in: [RaceStatus.COUNTDOWN, RaceStatus.RUNNING] } },
+    });
+    for (const race of inFlight) this.schedule(race);
+    if (inFlight.length) {
+      this.logger.log(`Recovered ${inFlight.length} in-flight race(s)`);
+    }
+  }
+
+  onModuleDestroy() {
+    for (const handles of this.timers.values()) handles.forEach(clearTimeout);
+    this.timers.clear();
+  }
+
+  private schedule(race: Race) {
+    this.clearTimers(race.id);
+    const handles: NodeJS.Timeout[] = [];
+    const now = Date.now();
+    if (race.status === RaceStatus.COUNTDOWN) {
+      handles.push(
+        setTimeout(
+          () =>
+            void this.begin(race.id).catch(error =>
+              this.logger.error(`Starting race ${race.id} failed`, error),
+            ),
+          Math.max(0, race.startTime.getTime() - now),
+        ),
+      );
+    }
+    if (race.endsAt) {
+      handles.push(
+        setTimeout(
+          () =>
+            void this.finalize(race.id).catch(error =>
+              this.logger.error(`Finalizing race ${race.id} failed`, error),
+            ),
+          Math.max(0, race.endsAt.getTime() - now + DEADLINE_GRACE_MS),
+        ),
+      );
+    }
+    this.timers.set(race.id, handles);
+  }
+
+  private clearTimers(raceId: string) {
+    this.timers.get(raceId)?.forEach(clearTimeout);
+    this.timers.delete(raceId);
+  }
+
+  private async begin(raceId: string) {
+    const { count } = await this.prisma.race.updateMany({
+      where: { id: raceId, status: RaceStatus.COUNTDOWN },
+      data: { status: RaceStatus.RUNNING },
+    });
+    if (count) this.events.emit('state', raceId);
+  }
+
+  // --------------------------------------------------------------------- CRUD
+
+  async create(dto: CreateRaceDto, userId: string): Promise<RaceState> {
+    const invited = dto.invitedUsers.length
+      ? await this.prisma.user.findMany({
+          where: { id: { in: dto.invitedUsers, not: userId } },
+          select: { id: true },
+        })
+      : [];
+    const invitedUsers = invited.map(u => u.id);
+
+    const race = await this.prisma.$transaction(async tx => {
+      const race = await tx.race.create({
+        data: {
+          name: dto.name,
+          description: dto.description,
+          subMode: dto.subMode,
+          language: dto.language,
+          hasNumbers: dto.hasNumbers,
+          hasPunctuation: dto.hasPunctuation,
+          isPublic: dto.isPublic,
+          text: this.text.generate({
+            words: dto.subMode,
+            language: dto.language as Language,
+            punctuation: dto.hasPunctuation,
+            numbers: dto.hasNumbers,
+          }),
+          startTime: new Date(),
+          participants: [userId],
+          invitedUsers,
+          userId,
+        },
+      });
+      if (invitedUsers.length) {
+        await tx.notification.createMany({
+          data: invitedUsers.map(invitee => ({
+            userId: invitee,
+            title: 'Race invitation',
+            description: `You were invited to "${race.name}".`,
+            type: NotificationType.INFO,
+            targetUrl: `/typing/race/${race.id}`,
+          })),
+        });
+      }
+      return race;
+    });
+
+    this.notifications.ping(invitedUsers);
+    return this.buildState(race);
+  }
+
+  /** Open races the user can see: public ones, ones they host or were invited to. */
+  async listOpen(
+    { page, limit }: PaginationDto,
+    userId: string,
+  ): Promise<RaceListItem[]> {
     const races = await this.prisma.race.findMany({
       where: {
+        status: {
+          in: [RaceStatus.WAITING, RaceStatus.COUNTDOWN, RaceStatus.RUNNING],
+        },
         OR: [
-          {
-            isPublic: true,
-          },
-          {
-            invitedUsers: {
-              has: userId,
-            },
-          },
-          {
-            userId,
-          },
+          { isPublic: true },
+          { userId },
+          { invitedUsers: { has: userId } },
+          { participants: { has: userId } },
         ],
       },
+      include: {
+        User: {
+          select: {
+            id: true,
+            UserData: { select: { displayName: true, avatar: true } },
+          },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
       skip: page * limit,
       take: limit,
     });
 
-    return races;
+    return races.map(race => ({
+      id: race.id,
+      name: race.name,
+      description: race.description,
+      status: race.status,
+      subMode: race.subMode,
+      language: race.language,
+      isPublic: race.isPublic,
+      hasNumbers: race.hasNumbers,
+      hasPunctuation: race.hasPunctuation,
+      host: {
+        id: race.User.id,
+        displayName: race.User.UserData?.displayName || 'Anonymous',
+        avatar: race.User.UserData?.avatar || '',
+      },
+      participantCount: race.participants.length,
+      createdAt: race.createdAt,
+    }));
   }
 
-  async findOne(id: string): Promise<Race> {
-    const race = await this.prisma.race.findUnique({
-      where: {
-        id,
+  /** State for broadcasting to a race room (no per-user visibility check). */
+  async snapshot(raceId: string): Promise<RaceState> {
+    return this.buildState(await this.findRace(raceId));
+  }
+
+  /** Whether the user takes part in the race (as opposed to watching). */
+  async isParticipant(raceId: string, userId: string) {
+    return (await this.findRace(raceId)).participants.includes(userId);
+  }
+
+  async getState(raceId: string, userId: string): Promise<RaceState> {
+    const race = await this.findVisible(raceId, userId);
+    return this.buildState(race);
+  }
+
+  /** Host cancels a race that hasn't started. */
+  async cancel(raceId: string, userId: string): Promise<RaceState> {
+    const race = await this.findRace(raceId);
+    if (race.userId !== userId) {
+      throw new ForbiddenException('Only the host can cancel this race');
+    }
+    const { count } = await this.prisma.race.updateMany({
+      where: { id: raceId, status: RaceStatus.WAITING },
+      data: { status: RaceStatus.CANCELLED },
+    });
+    if (!count) {
+      throw new BadRequestException(
+        'Only races that have not started can be cancelled',
+      );
+    }
+    this.forget(raceId);
+    this.events.emit('state', raceId);
+    return this.buildState(await this.findRace(raceId));
+  }
+
+  // ------------------------------------------------------------ participation
+
+  async join(raceId: string, userId: string): Promise<RaceState> {
+    const race = await this.findVisible(raceId, userId);
+    if (race.participants.includes(userId)) {
+      return this.buildState(race);
+    }
+    if (race.status !== RaceStatus.WAITING) {
+      // Late arrivals can still watch.
+      return this.buildState(race);
+    }
+
+    const updated = await this.prisma.$transaction(async tx => {
+      const fresh = await tx.race.findUniqueOrThrow({ where: { id: raceId } });
+      if (
+        fresh.status !== RaceStatus.WAITING ||
+        fresh.participants.includes(userId)
+      ) {
+        return fresh;
+      }
+      return tx.race.update({
+        where: { id: raceId },
+        data: { participants: { push: userId } },
+      });
+    });
+    this.events.emit('state', raceId);
+    return this.buildState(updated);
+  }
+
+  /** Leaving a race that hasn't started frees the slot (the host stays). */
+  async leave(raceId: string, userId: string): Promise<void> {
+    const race = await this.findRace(raceId);
+    if (race.status !== RaceStatus.WAITING || race.userId === userId) return;
+    if (!race.participants.includes(userId)) return;
+    await this.prisma.race.update({
+      where: { id: raceId },
+      data: { participants: race.participants.filter(id => id !== userId) },
+    });
+    this.events.emit('state', raceId);
+  }
+
+  async start(raceId: string, userId: string): Promise<RaceState> {
+    const race = await this.findRace(raceId);
+    if (race.userId !== userId) {
+      throw new ForbiddenException('Only the host can start this race');
+    }
+    if (race.participants.length < 2) {
+      throw new BadRequestException('At least two racers are needed to start');
+    }
+
+    const { countdownMs, msPerWord, minDurationMs, maxDurationMs } =
+      this.raceConfig;
+    const startTime = new Date(Date.now() + countdownMs);
+    const duration = Math.min(
+      maxDurationMs,
+      Math.max(minDurationMs, race.subMode * msPerWord),
+    );
+    const endsAt = new Date(startTime.getTime() + duration);
+
+    const { count } = await this.prisma.race.updateMany({
+      where: { id: raceId, status: RaceStatus.WAITING },
+      data: {
+        status: RaceStatus.COUNTDOWN,
+        startTime,
+        startedAt: startTime,
+        endsAt,
       },
+    });
+    if (!count) throw new BadRequestException('Race has already started');
+
+    const updated = await this.findRace(raceId);
+    this.schedule(updated);
+    this.events.emit('state', raceId);
+    return this.buildState(updated);
+  }
+
+  /** Live progress; validated and broadcast, never persisted. */
+  async reportProgress(raceId: string, userId: string, position: number) {
+    const race = await this.findRace(raceId);
+    if (
+      race.status !== RaceStatus.RUNNING ||
+      !race.participants.includes(userId)
+    ) {
+      return;
+    }
+    const clamped = Math.min(position, Array.from(race.text).length);
+    this.progressFor(raceId).set(userId, clamped);
+    const wpm = this.liveWpm(clamped, race.startTime);
+    this.events.emit('progress', raceId, userId, clamped, wpm);
+  }
+
+  /**
+   * Records a finish. Time, speed and accuracy are computed on the server
+   * from its own clock and the submitted text; the client's numbers are
+   * never trusted.
+   */
+  async finish(
+    raceId: string,
+    userId: string,
+    typedText: string,
+  ): Promise<RaceState> {
+    const now = Date.now();
+    const race = await this.findRace(raceId);
+    if (!race.participants.includes(userId)) {
+      throw new ForbiddenException('You are not racing in this race');
+    }
+    if (race.status !== RaceStatus.RUNNING || now < race.startTime.getTime()) {
+      throw new BadRequestException('Race is not running');
+    }
+    if (race.endsAt && now > race.endsAt.getTime() + DEADLINE_GRACE_MS) {
+      throw new BadRequestException('Race time is over');
+    }
+
+    const target = Array.from(race.text);
+    const typed = Array.from(typedText);
+    if (typed.length !== target.length) {
+      throw new BadRequestException('Finish the whole text before submitting');
+    }
+    const correct = target.filter((char, i) => typed[i] === char).length;
+    const completionTime = Math.max(1, now - race.startTime.getTime());
+    const wpm = correct / 5 / (completionTime / 60_000);
+    if (wpm > this.raceConfig.maxWpm) {
+      throw new BadRequestException('Result rejected as implausible');
+    }
+
+    try {
+      await this.prisma.raceResult.create({
+        data: {
+          raceId,
+          userId,
+          completionTime,
+          wordsTyped: race.subMode,
+          wpm: round(wpm),
+          accuracy: round((correct / target.length) * 100),
+          rank: 0,
+        },
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException('You already finished this race');
+      }
+      throw error;
+    }
+
+    this.progressFor(raceId).set(userId, target.length);
+    this.events.emit('progress', raceId, userId, target.length, round(wpm));
+    if (!(await this.finalizeIfDone(raceId))) {
+      this.events.emit('state', raceId);
+    }
+    return this.getState(raceId, userId);
+  }
+
+  // ------------------------------------------------------------------ presence
+
+  connected(raceId: string, userId: string) {
+    const users = this.presence.get(raceId) ?? new Map<string, number>();
+    users.set(userId, (users.get(userId) ?? 0) + 1);
+    this.presence.set(raceId, users);
+  }
+
+  async disconnected(raceId: string, userId: string) {
+    const users = this.presence.get(raceId);
+    if (!users) return;
+    const remaining = (users.get(userId) ?? 1) - 1;
+    if (remaining > 0) {
+      users.set(userId, remaining);
+      return;
+    }
+    users.delete(userId);
+    this.events.emit('state', raceId);
+    // A racer who left mid-race shouldn't hold everyone else up, but give a
+    // reloading browser a moment to reconnect first.
+    setTimeout(() => {
+      if (this.isConnected(raceId, userId)) return;
+      void this.finalizeIfDone(raceId).catch(error => {
+        if (error instanceof NotFoundException) return; // race was deleted
+        this.logger.error(`Finalizing race ${raceId} failed`, error);
+      });
+    }, this.raceConfig.reconnectGraceMs).unref();
+  }
+
+  private isConnected(raceId: string, userId: string) {
+    return (this.presence.get(raceId)?.get(userId) ?? 0) > 0;
+  }
+
+  // --------------------------------------------------------------- finishing
+
+  /** Ends the race once nobody who is still connected is left typing. */
+  private async finalizeIfDone(raceId: string): Promise<boolean> {
+    const race = await this.findRace(raceId);
+    if (race.status !== RaceStatus.RUNNING) return false;
+    const finished = new Set(
+      (
+        await this.prisma.raceResult.findMany({
+          where: { raceId },
+          select: { userId: true },
+        })
+      ).map(r => r.userId),
+    );
+    const stillRacing = race.participants.filter(
+      id => !finished.has(id) && this.isConnected(raceId, id),
+    );
+    if (finished.size === 0 || stillRacing.length > 0) return false;
+    return this.finalize(raceId);
+  }
+
+  /**
+   * Ranks finishers by time, records everyone else as did-not-finish, awards
+   * XP/badges and closes the race. Safe to call concurrently: only the call
+   * that flips the status does the work.
+   */
+  async finalize(raceId: string): Promise<boolean> {
+    let participants: string[] = [];
+    const done = await this.prisma.$transaction(async tx => {
+      const { count } = await tx.race.updateMany({
+        where: { id: raceId, status: RaceStatus.RUNNING },
+        data: { status: RaceStatus.FINISHED, isFinished: true },
+      });
+      if (!count) return false;
+
+      const race = await tx.race.findUniqueOrThrow({ where: { id: raceId } });
+      participants = race.participants;
+      const finishers = await tx.raceResult.findMany({
+        where: { raceId, completionTime: { not: null } },
+        orderBy: [{ completionTime: 'asc' }, { id: 'asc' }],
+      });
+      const finishedIds = new Set(finishers.map(r => r.userId));
+      const textLength = Array.from(race.text).length;
+      const elapsed = Math.max(1, Date.now() - race.startTime.getTime());
+      const progress = this.progressFor(raceId);
+      const dnf = race.participants
+        .filter(id => !finishedIds.has(id))
+        .map(id => ({ id, position: progress.get(id) ?? 0 }))
+        .sort((a, b) => b.position - a.position);
+
+      for (const [index, result] of finishers.entries()) {
+        await tx.raceResult.update({
+          where: { id: result.id },
+          data: { rank: index + 1, isWinner: index === 0 },
+        });
+      }
+      for (const [index, racer] of dnf.entries()) {
+        await tx.raceResult.create({
+          data: {
+            raceId,
+            userId: racer.id,
+            completionTime: null,
+            wordsTyped: Math.floor(
+              (racer.position / Math.max(1, textLength)) * race.subMode,
+            ),
+            wpm: round(this.liveWpm(racer.position, race.startTime, elapsed)),
+            accuracy: 0,
+            rank: finishers.length + index + 1,
+          },
+        });
+      }
+      for (const userId of race.participants) {
+        await this.progressService.refreshWithin(tx, userId);
+      }
+      return true;
+    });
+
+    if (done) {
+      this.forget(raceId);
+      this.events.emit('state', raceId);
+      this.notifications.ping(participants);
+    }
+    return done;
+  }
+
+  private forget(raceId: string) {
+    this.clearTimers(raceId);
+    this.progress.delete(raceId);
+  }
+
+  // ------------------------------------------------------------- history/chat
+
+  async leaderboard(limit: number) {
+    const rows = await this.prisma.$queryRaw<
+      {
+        userId: string;
+        displayName: string;
+        avatar: string;
+        wins: bigint;
+        completedRaces: bigint;
+      }[]
+    >`
+      SELECT rr."userId",
+        COALESCE(NULLIF(ud."displayName", ''), 'Anonymous') AS "displayName",
+        COALESCE(ud."avatar", '') AS "avatar",
+        COUNT(*) FILTER (WHERE rr."isWinner") AS "wins",
+        COUNT(*) FILTER (WHERE rr."completionTime" IS NOT NULL) AS "completedRaces"
+      FROM "RaceResult" rr
+      LEFT JOIN "UserData" ud ON ud."userId" = rr."userId"
+      GROUP BY rr."userId", ud."displayName", ud."avatar"
+      ORDER BY "wins" DESC, "completedRaces" DESC, rr."userId" ASC
+      LIMIT ${limit}
+    `;
+    return rows.map((row, index) => ({
+      rank: index + 1,
+      userId: row.userId,
+      displayName: row.displayName,
+      avatar: row.avatar,
+      wins: Number(row.wins),
+      completedRaces: Number(row.completedRaces),
+    }));
+  }
+
+  async historyFor(userId: string, limit: number) {
+    const results = await this.prisma.raceResult.findMany({
+      where: { userId },
       include: {
-        RaceResult: true,
-        chatMessages: true,
-        User: {
+        race: {
           select: {
             id: true,
-            email: true,
-            UserData: {
-              select: {
-                avatar: true,
-                displayName: true,
-              },
-            },
+            name: true,
+            participants: true,
+            subMode: true,
+            createdAt: true,
           },
         },
       },
+      orderBy: { race: { createdAt: 'desc' } },
+      take: limit,
     });
+    return results.map(({ race, ...result }) => ({
+      ...result,
+      race: {
+        id: race.id,
+        name: race.name,
+        subMode: race.subMode,
+        racers: race.participants.length,
+        createdAt: race.createdAt,
+      },
+    }));
+  }
 
-    if (!race) {
-      throw new NotFoundException(`Race with id ${id} not found`);
+  async messages(raceId: string, userId: string) {
+    await this.findVisible(raceId, userId);
+    const messages = await this.prisma.message.findMany({
+      where: { raceId },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+    const names = await this.profiles([
+      ...new Set(messages.map(m => m.senderId)),
+    ]);
+    return messages.reverse().map(m => ({
+      ...m,
+      displayName: names.get(m.senderId)?.displayName ?? 'Racer',
+    }));
+  }
+
+  async postMessage(raceId: string, userId: string, content: string) {
+    const race = await this.findVisible(raceId, userId);
+    if (!race.participants.includes(userId)) {
+      throw new ForbiddenException('Join the race to chat');
     }
+    const message = await this.prisma.message.create({
+      data: { raceId, senderId: userId, content },
+    });
+    const names = await this.profiles([userId]);
+    return {
+      ...message,
+      displayName: names.get(userId)?.displayName ?? 'Racer',
+    };
+  }
+
+  // ------------------------------------------------------------------ helpers
+
+  private async findRace(id: string): Promise<Race> {
+    const race = await this.prisma.race.findUnique({ where: { id } });
+    if (!race) throw new NotFoundException('Race not found');
     return race;
   }
 
-  async update(id: string, data: UpdateRaceDto): Promise<Race> {
-    await this.findOne(id);
-    const race = await this.prisma.race.update({
-      where: {
-        id,
-      },
-      data,
-    });
+  private async findVisible(id: string, userId: string): Promise<Race> {
+    const race = await this.findRace(id);
+    const visible =
+      race.isPublic ||
+      race.userId === userId ||
+      race.participants.includes(userId) ||
+      race.invitedUsers.includes(userId);
+    // Hide private races entirely from people who weren't invited.
+    if (!visible) throw new NotFoundException('Race not found');
     return race;
   }
 
-  async remove(id: string): Promise<boolean> {
-    await this.findOne(id);
+  private progressFor(raceId: string) {
+    let map = this.progress.get(raceId);
+    if (!map) {
+      map = new Map();
+      this.progress.set(raceId, map);
+    }
+    return map;
+  }
 
-    await this.prisma.race.delete({
-      where: {
+  private liveWpm(position: number, startTime: Date, elapsedMs?: number) {
+    const elapsed = elapsedMs ?? Date.now() - startTime.getTime();
+    return elapsed > 0 ? round(position / 5 / (elapsed / 60_000)) : 0;
+  }
+
+  private async profiles(ids: string[]): Promise<Map<string, Profile>> {
+    const rows = await this.prisma.userData.findMany({
+      where: { userId: { in: ids } },
+      select: { userId: true, displayName: true, avatar: true },
+    });
+    const map = new Map<string, Profile>();
+    for (const id of ids) {
+      const row = rows.find(r => r.userId === id);
+      map.set(id, {
         id,
-      },
-    });
-
-    return true;
-  }
-
-  async joinRace(userId: string, raceId: string): Promise<Race> {
-    const race = await this.findOne(raceId);
-
-    const participants = race.participants || [];
-
-    if (!participants.includes(userId)) {
-      participants.push(userId);
+        displayName: row?.displayName || 'Anonymous',
+        avatar: row?.avatar || '',
+      });
     }
-
-    const updated_participants = await this.prisma.race.update({
-      where: {
-        id: raceId,
-      },
-      data: {
-        participants,
-      },
-    });
-
-    return updated_participants;
+    return map;
   }
 
-  async startRace(id: string): Promise<Race> {
-    await this.findOne(id);
-
-    const startedAt = new Date();
-
-    const updatedRace = await this.prisma.race.update({
-      where: { id },
-      data: { startedAt },
+  private async buildState(race: Race): Promise<RaceState> {
+    const results = await this.prisma.raceResult.findMany({
+      where: { raceId: race.id },
+      orderBy: [{ rank: 'asc' }, { completionTime: 'asc' }],
     });
+    const profiles = await this.profiles([
+      ...new Set([race.userId, ...race.participants]),
+    ]);
+    const finished = new Map(results.map(r => [r.userId, r]));
+    const progress = this.progress.get(race.id);
+    const textLength = Array.from(race.text).length;
+    const started =
+      race.status !== RaceStatus.WAITING &&
+      race.status !== RaceStatus.CANCELLED;
 
-    return updatedRace;
-  }
-
-  async extendStartTime(id: string, duration: number): Promise<Race> {
-    const race = await this.findOne(id);
-
-    const startTime = new Date(race.startTime.getTime() + duration);
-
-    const updatedRace = this.prisma.race.update({
-      where: { id },
-      data: { startTime },
-    });
-
-    return updatedRace;
-  }
-
-  async endRace(payload: EndRaceDto): Promise<RaceResult[]> {
-    const race = await this.findOne(payload.raceId);
-
-    if (new Date() < race.startTime) {
-      throw new Error("Race hasn't started yet");
-    }
-
-    const participants = this.sortByCompletionTime(payload.participants);
-
-    const raceResults: CreateRaceResultDto[] = participants.map(
-      (participant, index) => {
-        const accuracy = participant.accuracy || 0;
-        const completionTime = participant.completionTime || 0;
-
+    return {
+      id: race.id,
+      name: race.name,
+      description: race.description,
+      status: race.status,
+      subMode: race.subMode,
+      language: race.language,
+      hasNumbers: race.hasNumbers,
+      hasPunctuation: race.hasPunctuation,
+      isPublic: race.isPublic,
+      text: started ? race.text : '',
+      host: profiles.get(race.userId),
+      invitedUsers: race.invitedUsers,
+      participants: race.participants.map(id => {
+        const result = finished.get(id);
+        const position =
+          result?.completionTime != null
+            ? textLength
+            : (progress?.get(id) ?? 0);
         return {
-          userId: participant.userId,
-          raceId: participant.raceId,
-          accuracy,
-          completionTime,
-          wordsTyped: participant.wordsTyped,
-          rank: index + 1,
-          isWinner: index === 0,
+          ...profiles.get(id),
+          position,
+          wpm:
+            result?.wpm ??
+            (race.status === RaceStatus.RUNNING
+              ? this.liveWpm(position, race.startTime)
+              : 0),
+          finished: result?.completionTime != null,
+          connected: this.isConnected(race.id, id),
         };
-      },
-    );
-
-    await this.prisma.race.update({
-      where: { id: payload.raceId },
-      data: { isFinished: true },
-    });
-
-    const results = await this.raceResultService.createBulk(raceResults);
-    return results;
+      }),
+      startTime: started ? race.startTime.toISOString() : null,
+      endsAt: race.endsAt?.toISOString() ?? null,
+      serverTime: new Date().toISOString(),
+      results: results.map(r => ({
+        userId: r.userId,
+        displayName: profiles.get(r.userId)?.displayName ?? 'Anonymous',
+        avatar: profiles.get(r.userId)?.avatar ?? '',
+        rank: r.rank,
+        wpm: r.wpm,
+        accuracy: r.accuracy,
+        completionTime: r.completionTime,
+        isWinner: r.isWinner,
+      })),
+      createdAt: race.createdAt.toISOString(),
+    };
   }
+}
 
-  sortByCompletionTime(
-    participants: ParticipantResultDto[],
-  ): ParticipantResultDto[] {
-    return participants.sort((a, b) => a.completionTime - b.completionTime);
-  }
+function round(value: number) {
+  return Math.round(value * 100) / 100;
 }

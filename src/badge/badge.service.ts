@@ -1,64 +1,38 @@
-import { Injectable } from '@nestjs/common';
-import { CreateBadgeDto } from './dto/create-badge.dto';
-import { UpdateBadgeDto } from './dto/update-badge.dto';
-import { PrismaService } from '../prisma/prisma.service';
+import {
+  Injectable,
+  NotFoundException,
+  OnApplicationBootstrap,
+} from '@nestjs/common';
 import { Badge } from '@prisma/client';
-import { PaginationDto } from '../shared/types/pagination.dto';
+import { PrismaService } from '../prisma/prisma.service';
+import { BADGES } from './badge.definitions';
 
 @Injectable()
-export class BadgeService {
+export class BadgeService implements OnApplicationBootstrap {
   constructor(private prisma: PrismaService) {}
 
-  async create(createBadgeDto: CreateBadgeDto): Promise<Badge> {
-    const badge = await this.prisma.badge.create({
-      data: createBadgeDto,
-    });
-
-    return badge;
+  /** Keep the badge table in sync with the definitions on every boot. */
+  async onApplicationBootstrap() {
+    for (const badge of BADGES) {
+      await this.prisma.badge.upsert({
+        where: { key: badge.key },
+        create: badge,
+        update: badge,
+      });
+    }
   }
 
-  async findAll(paginationDto: PaginationDto): Promise<Badge[]> {
-    const { page, limit } = paginationDto;
-    const badges = await this.prisma.badge.findMany({
-      skip: page * limit,
-      take: limit,
+  findAll(): Promise<Badge[]> {
+    return this.prisma.badge.findMany({
+      orderBy: [{ type: 'asc' }, { xp: 'asc' }],
     });
-
-    return badges;
   }
 
   async findOne(id: string): Promise<Badge> {
-    const badge = await this.prisma.badge.findUnique({
-      where: {
-        id,
-      },
-    });
-
+    const badge = await this.prisma.badge.findUnique({ where: { id } });
+    if (!badge) {
+      throw new NotFoundException('Badge not found');
+    }
     return badge;
-  }
-
-  async update(id: string, updateBadgeDto: UpdateBadgeDto): Promise<Badge> {
-    await this.findOne(id);
-
-    const badge = await this.prisma.badge.update({
-      where: {
-        id,
-      },
-      data: updateBadgeDto,
-    });
-
-    return badge;
-  }
-
-  async remove(id: string): Promise<boolean> {
-    await this.findOne(id);
-
-    await this.prisma.badge.delete({
-      where: {
-        id,
-      },
-    });
-
-    return true;
   }
 }

@@ -1,73 +1,84 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="200" alt="Nest Logo" /></a>
-</p>
+# Hudson
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+The game API behind **Typing McQueen**: practice results, leaderboards, badges/XP,
+notifications, and real-time multiplayer races. NestJS 10 · Prisma · PostgreSQL ·
+Socket.IO.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://coveralls.io/github/nestjs/nest?branch=master" target="_blank"><img src="https://coveralls.io/repos/github/nestjs/nest/badge.svg?branch=master#9" alt="Coverage" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+Hudson never handles passwords. Users sign in on the web app
+([tmcqueen](../tmcqueen)) with Better Auth, which issues short-lived JWTs; Hudson
+verifies them against the web app's JWKS and provisions a game profile on first
+use.
 
-## Description
+## Quick start (local dev)
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+Prerequisites: Node 22+, pnpm 10 (`corepack enable`), Docker.
 
-## Installation
+```sh
+# from the workspace root: Postgres ×2 + Mailpit
+docker compose up -d hudson-db tmcqueen-db mailpit
 
-```bash
-$ npm install
+cd hudson
+cp .env.example .env
+pnpm install
+pnpm exec prisma migrate deploy
+pnpm start:dev            # http://localhost:5000/api
 ```
 
-## Running the app
+Run the web app too (see its README) — Hudson needs its JWKS endpoint to
+authenticate anyone.
 
-```bash
-# development
-$ npm run start
+## Scripts
 
-# watch mode
-$ npm run start:dev
+| Command | What it does |
+|---|---|
+| `pnpm start:dev` | Watch mode |
+| `pnpm build` / `pnpm start:prod` | Compile to `dist/` and run |
+| `pnpm lint` / `pnpm typecheck` | ESLint + Prettier / `tsc` |
+| `pnpm test` | Unit tests |
+| `pnpm test:e2e` | End-to-end tests against a real `hudson_test` database (created automatically; see `test/e2e.env`). Uses a local signing key instead of the web app's JWKS and real Socket.IO clients. |
+| `pnpm exec prisma migrate dev --name <name>` | Create a migration after editing `prisma/schema.prisma` |
 
-# production mode
-$ npm run start:prod
-```
+## Configuration
 
-## Test
+See `.env.example`. Required: `DATABASE_URL`, `BETTER_AUTH_JWKS_URL`. Usually also
+`BETTER_AUTH_JWT_ISSUER` (the web app's URL), `BETTER_AUTH_JWT_AUDIENCE` (`hudson`),
+`CORS_ORIGINS`, `PORT`. Optional: `RATE_LIMIT_PER_MINUTE` (default 300 per IP),
+`TRUST_PROXY`, and `RACE_*` timing knobs.
 
-```bash
-# unit tests
-$ npm run test
+## API overview
 
-# e2e tests
-$ npm run test:e2e
+All HTTP routes live under `/api`, return `{ success, statusCode, data }`, and
+require `Authorization: Bearer <jwt>` unless marked public.
 
-# test coverage
-$ npm run test:cov
-```
+| Area | Routes |
+|---|---|
+| Health | `GET /health` (public) |
+| Me | `GET /user/me`, `DELETE /user/me`, `GET /user/search?q=`, `GET /user/:id` (public profile) |
+| Profile & settings | `GET/PATCH /user-data/me`, `GET/PATCH/DELETE /configuration/me` |
+| Practice | `POST /result`, `GET /result/me`, `GET /result/me/bests`, `GET/DELETE /result/:id` (owner), `GET /result/leaderboard` (public) |
+| Races | `POST /race`, `GET /race`, `GET /race/:id`, `GET /race/:id/messages`, `DELETE /race/:id` (host cancels), `GET /race/results/me`, `GET /race/leaderboard` (public) |
+| Other | `GET /badge` (public), `GET /stats/public` (public), `GET /notification`, `GET /notification/unread-count`, `PATCH /notification/:id/read`, `PATCH /notification/read-all` |
 
-## Support
+### Sockets
 
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
+Connect with `io("<origin>/race", { transports: ["websocket"], auth: { token } })`.
+Every client event is validated and acknowledged with `{ ok, data | error }`.
 
-## Stay in touch
+- Client → server: `race:join`, `race:leave`, `race:start`, `race:progress`
+  `{ raceId, position }`, `race:finish` `{ raceId, typedText }`, `race:message`.
+- Server → room: `race:state` (full snapshot), `race:progress`, `race:message`.
 
-- Author - [Kamil Myśliwiec](https://kamilmysliwiec.com)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
+Races are server-authoritative: WAITING → COUNTDOWN → RUNNING → FINISHED (or
+CANCELLED). The server times every finish, scores the submitted text itself,
+rejects implausible speeds, skips racers who disconnect, and ends races at a
+deadline. `/notifications` pushes `notification:changed` to a user's open tabs.
 
-## License
+## Architecture notes
 
-Nest is [MIT licensed](LICENSE).
+- **Stats, XP and badges** are derived from stored results by `ProgressService`, so
+  they can be recomputed at any time and never drift. Badge definitions live in
+  `src/badge/badge.definitions.ts` and are synced on boot.
+- **Single instance:** race timers, live progress and presence are in memory. Run
+  one Hudson instance, or add a shared Socket.IO adapter (e.g. Redis) before scaling
+  out. In-flight races are recovered after a restart.
+- Deployment, backups and the container image: see [DEPLOYMENT.md](DEPLOYMENT.md).
