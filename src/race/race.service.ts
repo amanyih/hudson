@@ -29,6 +29,7 @@ import {
 } from './dto/create-race.dto';
 import { generateRaceName } from './race-name';
 import { rankFinishers, scoreFinish, WinRuleId } from './race-scoring';
+import { GrowthService, NEW_RACER_MS } from '../growth/growth.service';
 import { RACE_TEMPLATES } from './race-templates';
 import { RaceTextService } from './race-text.service';
 
@@ -155,6 +156,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
     private text: RaceTextService,
     private config: ConfigService,
     private notifications: NotificationService,
+    private growth: GrowthService,
   ) {}
 
   private get raceConfig() {
@@ -283,6 +285,18 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
     });
 
     this.notifications.ping(invitedUsers);
+    this.growth.record(
+      rematch
+        ? 'rematch'
+        : dto.origin === 'challenge'
+          ? 'challenge'
+          : 'race_created',
+      { userId, raceId: race.id, meta: { template: race.template } },
+    );
+    // Rematches and challenges are races too.
+    if (rematch || dto.origin === 'challenge') {
+      this.growth.record('race_created', { userId, raceId: race.id });
+    }
     return this.buildState(race);
   }
 
@@ -385,6 +399,53 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   /** State for broadcasting to a race room (no per-user visibility check). */
+  /**
+   * What a shared race link shows in previews (Discord, WhatsApp, X…):
+   * name, settings, how many are in and the top three. Anyone with the link
+   * can open the race anyway, so nothing here is private.
+   */
+  async card(raceId: string) {
+    const race = await this.findRace(raceId);
+    const [host, results] = await Promise.all([
+      this.prisma.userData.findUnique({
+        where: { userId: race.userId },
+        select: { displayName: true },
+      }),
+      this.prisma.raceResult.findMany({
+        where: { raceId, completionTime: { not: null } },
+        orderBy: { rank: 'asc' },
+        take: 3,
+        select: {
+          rank: true,
+          wpm: true,
+          accuracy: true,
+          participant: {
+            select: { UserData: { select: { displayName: true } } },
+          },
+        },
+      }),
+    ]);
+    return {
+      id: race.id,
+      name: race.name,
+      status: race.status,
+      subMode: race.subMode,
+      language: race.language,
+      template: race.template,
+      winRule: race.winRule,
+      hasPunctuation: race.hasPunctuation,
+      hasNumbers: race.hasNumbers,
+      host: host?.displayName ?? 'A racer',
+      racers: race.participants.length,
+      podium: results.map(r => ({
+        rank: r.rank,
+        name: r.participant?.UserData?.displayName ?? 'Racer',
+        wpm: Math.round(r.wpm),
+        accuracy: Math.round(r.accuracy * 10) / 10,
+      })),
+    };
+  }
+
   async snapshot(raceId: string): Promise<RaceState> {
     return this.buildState(await this.findRace(raceId));
   }
@@ -572,7 +633,25 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       });
     });
     this.events.emit('state', raceId);
+    if (updated.participants.includes(userId) && race.userId !== userId) {
+      void this.noteArrival(raceId, userId);
+    }
     return this.buildState(updated);
+  }
+
+  /** A brand-new racer whose first race is someone else's lobby came from a link. */
+  private async noteArrival(raceId: string, userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { createdAt: true, isGuest: true },
+    });
+    if (user && Date.now() - user.createdAt.getTime() < NEW_RACER_MS) {
+      this.growth.record('link_arrival', {
+        userId,
+        raceId,
+        meta: { guest: user.isGuest },
+      });
+    }
   }
 
   /** Leaving a race that hasn't started frees the slot (the host stays). */

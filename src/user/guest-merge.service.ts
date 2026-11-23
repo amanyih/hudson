@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { GrowthService } from '../growth/growth.service';
 import { ProgressService } from '../progress/progress.service';
 
 /**
@@ -14,6 +15,7 @@ export class GuestMergeService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly progress: ProgressService,
+    private readonly growth: GrowthService,
   ) {}
 
   async merge(targetId: string, guestSubject: string) {
@@ -70,6 +72,10 @@ export class GuestMergeService {
       return count;
     });
     this.logger.log(`Moved ${moved} race results from a guest to ${targetId}`);
+    this.growth.record('guest_claimed', {
+      userId: targetId,
+      meta: { races: moved },
+    });
     return { moved };
   }
 }

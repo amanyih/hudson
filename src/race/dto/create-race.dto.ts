@@ -87,6 +87,11 @@ export class CreateRaceDto {
   @IsOptional()
   @IsIn(TEMPLATE_IDS)
   template?: string | null;
+
+  /** "challenge": a fresh lobby made from a finished race, to send to someone new. */
+  @IsOptional()
+  @IsIn(['challenge'])
+  origin?: 'challenge';
 }
 
 /** Lobby settings the host can change before the start. */

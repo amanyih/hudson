@@ -325,3 +325,17 @@ enum Mode {
   WORDS
   TIME
 }
+
+/// Growth measurement: what brings new racers in. kinds: race_created,
+/// link_arrival (a new racer's first race came from someone's link),
+/// rematch, challenge, share, guest_claimed.
+model GrowthEvent {
+  id        String   @id @default(uuid())
+  kind      String
+  userId    String?
+  raceId    String?
+  meta      Json?
+  createdAt DateTime @default(now())
+
+  @@index([kind, createdAt])
+}

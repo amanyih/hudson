@@ -26,6 +26,7 @@ import { StatsModule } from './stats/stats.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { HealthController } from './health/health.controller';
 import { FriendModule } from './friend/friend.module';
+import { GrowthModule } from './growth/growth.module';
 
 @Module({
   imports: [
@@ -54,6 +55,7 @@ import { FriendModule } from './friend/friend.module';
     RaceModule,
     NotificationModule,
     FriendModule,
+    GrowthModule,
   ],
   controllers: [HealthController],
   providers: [
