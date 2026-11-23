@@ -45,6 +45,13 @@ export class RaceController {
   }
 
   /** Live counts and the latest winners for the races page. */
+  /** Summary for link previews of a shared race. */
+  @Public()
+  @Get(':id/card')
+  card(@Param('id', ParseUUIDPipe) id: string) {
+    return this.raceService.card(id);
+  }
+
   @Public()
   @Get('pulse')
   pulse() {
