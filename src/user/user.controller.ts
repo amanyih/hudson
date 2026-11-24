@@ -14,6 +14,7 @@ import { GetUser } from '../auth/decorator/get-user.decorator';
 import { AuthService } from '../auth/auth.service';
 import { Public } from '../auth/decorator/public.decorator';
 import { ClaimGuestDto } from './dto/claim-guest.dto';
+import { UpdatePreferencesDto } from './dto/preferences.dto';
 import { InviteSearchDto } from './dto/search-user.dto';
 import { UpdateUsernameDto, UsernameQueryDto } from './dto/username.dto';
 import { GuestMergeService } from './guest-merge.service';
@@ -55,6 +56,18 @@ export class UserController {
   @Delete('me')
   remove(@GetUser() user: User) {
     return this.userService.remove(user.id);
+  }
+
+  /** Notification groups to mute, and whether your runs may be ghosts. */
+  @Patch('me/preferences')
+  updatePreferences(@Body() dto: UpdatePreferencesDto, @GetUser() user: User) {
+    return this.userService.updatePreferences(user.id, dto);
+  }
+
+  /** Everything kept about you, as JSON. */
+  @Get('me/export')
+  exportData(@GetUser() user: User) {
+    return this.userService.exportData(user.id);
   }
 
   /**

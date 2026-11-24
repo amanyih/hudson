@@ -869,6 +869,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
         AND cardinality(rr."timeline") >= 8
         AND r."language" = ${race.language}
         AND ${publicTypist(Prisma.raw('rr."userId"'))}
+        AND u."allowGhost"
         AND rr."userId" NOT IN (${Prisma.join(humans)})
       ORDER BY ABS(rr."wpm" - ${target}) LIMIT 40
     `;
@@ -880,6 +881,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       JOIN "User" u ON u."id" = r."userId"
       LEFT JOIN "UserData" ud ON ud."userId" = r."userId"
       WHERE ${rankedResult()} AND ${publicTypist()}
+        AND u."allowGhost"
         AND r."testLanguage" = ${race.language}
         AND cardinality(r."keySpacing") >= 30
         AND r."userId" NOT IN (${Prisma.join(humans)})

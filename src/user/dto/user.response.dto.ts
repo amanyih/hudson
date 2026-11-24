@@ -19,6 +19,8 @@ const createUserSelect = (): UserFields => {
     badges: false,
     isPremium: true,
     isGuest: true,
+    mutedNotifications: true,
+    allowGhost: true,
   };
   return userFields;
 };

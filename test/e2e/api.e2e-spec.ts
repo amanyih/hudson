@@ -723,6 +723,130 @@ describe('Hudson API (e2e)', () => {
     });
   });
 
+  describe('account data and preferences', () => {
+    const me = async (token: string) =>
+      (await ctx.http().get('/api/user/me').set(bearer(token))).body.data;
+
+    it("deleting your account keeps other racers' results and drops your chat", async () => {
+      const host = await ctx.user();
+      const guest = await ctx.user();
+      const [hostId, guestId] = [
+        (await me(host.token)).id,
+        (await me(guest.token)).id,
+      ];
+      const race = await ctx.prisma.race.create({
+        data: {
+          name: 'Shared',
+          subMode: 25,
+          language: 'english',
+          startTime: new Date(),
+          status: 'FINISHED',
+          participants: [hostId, guestId],
+          userId: hostId,
+        },
+      });
+      await ctx.prisma.raceResult.createMany({
+        data: [hostId, guestId].map((userId, i) => ({
+          raceId: race.id,
+          userId,
+          wordsTyped: 25,
+          completionTime: 20_000 + i,
+          wpm: 60,
+          accuracy: 98,
+          rank: i + 1,
+        })),
+      });
+      await ctx.prisma.message.create({
+        data: { content: 'gg', senderId: hostId, raceId: race.id },
+      });
+      await ctx.prisma.growthEvent.create({
+        data: { kind: 'race_created', userId: hostId, raceId: race.id },
+      });
+
+      await ctx
+        .http()
+        .delete('/api/user/me')
+        .set(bearer(host.token))
+        .expect(200);
+
+      const kept = await ctx.prisma.race.findUniqueOrThrow({
+        where: { id: race.id },
+      });
+      expect(kept).toMatchObject({ userId: guestId, participants: [guestId] });
+      expect(
+        await ctx.prisma.raceResult.count({ where: { userId: guestId } }),
+      ).toBe(1);
+      expect(await ctx.prisma.message.count()).toBe(0);
+      expect(
+        await ctx.prisma.growthEvent.count({ where: { userId: hostId } }),
+      ).toBe(0);
+      // Kept for the weekly numbers, without the user.
+      expect(
+        await ctx.prisma.growthEvent.count({
+          where: { raceId: race.id, userId: null },
+        }),
+      ).toBe(1);
+    });
+
+    it('exports everything kept about you, without secrets', async () => {
+      const user = await ctx.user();
+      await ctx
+        .http()
+        .post('/api/result')
+        .set(bearer(user.token))
+        .send(practiceResult())
+        .expect(201);
+      const data = (
+        await ctx
+          .http()
+          .get('/api/user/me/export')
+          .set(bearer(user.token))
+          .expect(200)
+      ).body.data;
+      expect(data.Result).toHaveLength(1);
+      expect(data.UserAchievement.length).toBeGreaterThan(0);
+      expect(data.Notification.length).toBeGreaterThan(0);
+      expect(data).toHaveProperty('chatMessages');
+      expect(data).not.toHaveProperty('passwordHash');
+      expect(data).not.toHaveProperty('betterAuthSubject');
+    });
+
+    it('hides notifications from muted groups', async () => {
+      const user = await ctx.user();
+      await ctx
+        .http()
+        .post('/api/result')
+        .set(bearer(user.token))
+        .send(practiceResult())
+        .expect(201);
+      const unread = async () =>
+        (
+          await ctx
+            .http()
+            .get('/api/notification/unread-count')
+            .set(bearer(user.token))
+        ).body.data.count;
+      expect(await unread()).toBeGreaterThan(0);
+
+      const saved = await ctx
+        .http()
+        .patch('/api/user/me/preferences')
+        .set(bearer(user.token))
+        .send({ mutedNotifications: ['progress'] })
+        .expect(200);
+      expect(saved.body.data.mutedNotifications).toEqual(['progress']);
+      expect(await unread()).toBe(0);
+      expect((await me(user.token)).mutedNotifications).toEqual(['progress']);
+
+      await ctx
+        .http()
+        .patch('/api/user/me/preferences')
+        .set(bearer(user.token))
+        .send({ mutedNotifications: ['everything'] })
+        .expect(400);
+    });
+  });
+
   describe('stats, bests and live notifications', () => {
     it('serves public site stats with a podium', async () => {
       const fast = await ctx.user({ name: 'Fast' });

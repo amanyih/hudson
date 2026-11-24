@@ -24,6 +24,10 @@ model User {
   /// Anonymous guest (races from a link, no account). Hidden from search,
   /// profiles and leaderboards; can't save practice results.
   isGuest           Boolean  @default(false)
+  /// Notification groups the user turned off (see notification-groups.ts).
+  mutedNotifications String[] @default([])
+  /// Lets quick races replay this user's runs as ghosts.
+  allowGhost        Boolean  @default(true)
 
   Result          Result[]
   UserData        UserData?

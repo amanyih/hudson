@@ -729,6 +729,35 @@ describe('Races (e2e)', () => {
       expect(final.results[0]).toMatchObject({ rank: 1, isWinner: false });
     }, 20_000);
 
+    it('never uses the runs of typists who opted out of ghosts', async () => {
+      const typist = await ctx.user({ name: 'Private Typist' });
+      await ctx
+        .http()
+        .post('/api/result')
+        .set(bearer(typist.token))
+        .send(practiceResult({ wpm: 70 }))
+        .expect(201);
+      await ctx
+        .http()
+        .patch('/api/user/me/preferences')
+        .set(bearer(typist.token))
+        .send({ allowGhost: false })
+        .expect(200);
+
+      const me = await ctx.user();
+      const lobby = await quick(me);
+      const socket = await ctx.socket(me.token);
+      const counting = waitFor<State>(
+        socket,
+        'race:state',
+        s => s.status === 'COUNTDOWN',
+        5_000,
+      );
+      await emit(socket, 'race:watch', { raceId: lobby.id });
+      const state = await counting;
+      expect(state.participants.filter(p => p.ghost)).toHaveLength(0);
+    });
+
     it('drops a quick lobby that everyone left', async () => {
       const me = await ctx.user();
       const lobby = await quick(me);

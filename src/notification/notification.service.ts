@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { EventEmitter } from 'node:events';
 import { NotificationType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { unmutedKinds } from './notification-groups';
 
 export type CreateNotificationInput = {
   userId: string;
@@ -25,9 +26,18 @@ export class NotificationService {
     if (userIds.length) this.events.emit('changed', [...new Set(userIds)]);
   }
 
-  listForUser(userId: string, limit = 25) {
+  /** Turned-off groups hide their notifications (they're still kept). */
+  private async visible(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { mutedNotifications: true },
+    });
+    return { userId, ...unmutedKinds(user?.mutedNotifications ?? []) };
+  }
+
+  async listForUser(userId: string, limit = 25) {
     return this.prisma.notification.findMany({
-      where: { userId },
+      where: await this.visible(userId),
       orderBy: { createdAt: 'desc' },
       take: Math.min(limit, 100),
     });
@@ -36,10 +46,7 @@ export class NotificationService {
   async unreadCount(userId: string) {
     return {
       count: await this.prisma.notification.count({
-        where: {
-          userId,
-          readAt: null,
-        },
+        where: { ...(await this.visible(userId)), readAt: null },
       }),
     };
   }
