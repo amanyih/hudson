@@ -21,6 +21,8 @@ type BetterAuthPayload = JWTPayload & {
   picture?: string;
   image?: string;
   emailVerified?: boolean;
+  /** Better Auth two-factor plugin: an authenticator app is required. */
+  twoFactorEnabled?: boolean;
   /** Better Auth anonymous session: a guest racing from a link. */
   isAnonymous?: boolean;
   /** Guest claims only (see verifyGuestClaim). */
@@ -118,16 +120,26 @@ export class AuthService {
       select: UserSelect,
     });
     if (existing) {
+      // Mirror what Better Auth knows: a verified email, two-factor on/off.
+      const data: Prisma.UserUpdateInput = {};
       if (payload.emailVerified === true && !existing.verified) {
-        const updated = await this.prisma.user.update({
-          where: { id: existing.id },
-          data: { verified: true },
-          select: UserSelect,
-        });
-        await this.onVerified(updated.id);
-        return updated;
+        data.verified = true;
       }
-      return existing;
+      if (
+        typeof payload.twoFactorEnabled === 'boolean' &&
+        payload.twoFactorEnabled !== existing.twoFactor
+      ) {
+        data.twoFactor = payload.twoFactorEnabled;
+      }
+      if (!Object.keys(data).length) return existing;
+      const updated = await this.prisma.user.update({
+        where: { id: existing.id },
+        data,
+        select: UserSelect,
+      });
+      // Badges for verifying or turning on two-factor, right away.
+      if (data.verified || data.twoFactor) await this.onVerified(updated.id);
+      return updated;
     }
 
     // Concurrent first requests race on betterAuthSubject; a generated

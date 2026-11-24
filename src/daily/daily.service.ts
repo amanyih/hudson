@@ -24,6 +24,8 @@ export type DailyEntry = {
   username: string;
   displayName: string;
   avatar: string;
+  /** Total XP, shown small beside the name. */
+  xp: number;
   wpm: number;
   accuracy: number;
   createdAt: Date;
@@ -186,6 +188,7 @@ export class DailyService {
       SELECT first."userId", u."username",
         COALESCE(NULLIF(ud."displayName", ''), u."username") AS "displayName",
         COALESCE(ud."avatar", '') AS "avatar",
+        COALESCE(ud."xp", 0) AS "xp",
         first."wpm", first."accuracy", first."createdAt"
       FROM (
         SELECT DISTINCT ON (r."userId") r."userId", r."wpm", r."accuracy",

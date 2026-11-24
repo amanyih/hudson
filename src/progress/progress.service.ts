@@ -192,7 +192,10 @@ export class ProgressService {
           OR: [{ requesterId: userId }, { addresseeId: userId }],
         },
       }),
-      tx.user.findUnique({ where: { id: userId }, select: { verified: true } }),
+      tx.user.findUnique({
+        where: { id: userId },
+        select: { verified: true, twoFactor: true },
+      }),
     ]);
 
     return {
@@ -219,6 +222,7 @@ export class ProgressService {
       bestRaceWpm: races.bestWpm ?? 0,
       friends,
       verified: account?.verified ? 1 : 0,
+      twoFactor: account?.twoFactor ? 1 : 0,
     };
   }
 }

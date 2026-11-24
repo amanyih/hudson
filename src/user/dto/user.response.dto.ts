@@ -22,6 +22,7 @@ const createUserSelect = (): UserFields => {
     mutedNotifications: true,
     allowGhost: true,
     tourDoneAt: true,
+    twoFactor: true,
   };
   return userFields;
 };

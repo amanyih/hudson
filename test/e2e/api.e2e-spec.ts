@@ -1103,6 +1103,19 @@ describe('Hudson API (e2e)', () => {
       expect(badgeKeys(await me(google.token))).toContain('email_verified');
     });
 
+    it('turning on two-factor earns the Locked In badge', async () => {
+      const user = await ctx.user({ twoFactorEnabled: false });
+      expect(badgeKeys(await me(user.token))).not.toContain('two_factor');
+      const secured = await ctx.user({
+        sub: user.sub,
+        email: user.email,
+        twoFactorEnabled: true,
+      });
+      const after = await me(secured.token);
+      expect(after.twoFactor).toBe(true);
+      expect(badgeKeys(await me(secured.token))).toContain('two_factor');
+    });
+
     it('remembers the walkthrough per account', async () => {
       const user = await ctx.user();
       expect((await me(user.token)).tourDoneAt).toBeNull();

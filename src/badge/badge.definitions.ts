@@ -27,6 +27,8 @@ export type Totals = {
   friends: number;
   /** 1 once the account's email is verified. */
   verified: number;
+  /** 1 while two-factor sign-in is on. */
+  twoFactor: number;
 };
 
 /** A badge is earned once one total reaches a target. */
@@ -483,6 +485,15 @@ export const BADGE_DEFINITIONS: Definition[] = [
     100,
     BadgeType.SOCIAL,
     atLeast('verified', 1),
+  ),
+  count(
+    'two_factor',
+    'Locked In',
+    'Turn on two-factor sign-in with an authenticator app.',
+    'shield',
+    150,
+    BadgeType.SOCIAL,
+    atLeast('twoFactor', 1),
   ),
   count(
     'friends_10',

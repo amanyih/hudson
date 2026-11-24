@@ -30,6 +30,8 @@ model User {
   allowGhost        Boolean  @default(true)
   /// When they finished (or skipped) the newcomer walkthrough; null = show it.
   tourDoneAt        DateTime?
+  /// Two-factor sign-in is on (mirrored from Better Auth via the JWT).
+  twoFactor         Boolean  @default(false)
 
   Result          Result[]
   UserData        UserData?
