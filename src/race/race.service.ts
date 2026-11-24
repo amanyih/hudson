@@ -519,15 +519,28 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       host: racerNamesOf(race)[race.userId] || host?.displayName || 'A racer',
       racers: race.participants.length,
       startedAt: race.startedAt,
-      podium: results.map(r => ({
-        rank: r.rank,
-        name:
-          racerNamesOf(race)[r.userId] ||
-          r.participant?.UserData?.displayName ||
-          'Racer',
-        wpm: Math.round(r.wpm),
-        accuracy: Math.round(r.accuracy * 10) / 10,
-      })),
+      // Ghosts are ranked too (labelled), so the podium has no gaps.
+      podium: [
+        ...results.map(r => ({
+          rank: r.rank,
+          name:
+            racerNamesOf(race)[r.userId] ||
+            r.participant?.UserData?.displayName ||
+            'Racer',
+          wpm: Math.round(r.wpm),
+          accuracy: Math.round(r.accuracy * 10) / 10,
+        })),
+        ...ghostsOf(race)
+          .filter(g => g.result?.completionTime != null)
+          .map(g => ({
+            rank: g.result.rank,
+            name: `${g.displayName} (ghost)`,
+            wpm: Math.round(g.result.wpm),
+            accuracy: Math.round(g.result.accuracy * 10) / 10,
+          })),
+      ]
+        .sort((a, b) => a.rank - b.rank)
+        .slice(0, 5),
     };
   }
 
