@@ -139,7 +139,6 @@ export class AuthService {
   private provision(payload: BetterAuthPayload) {
     const subject = payload.sub;
     const email = payload.email || `${subject}@better-auth.local`;
-    const displayName = payload.name || email.split('@')[0];
     const avatar = payload.picture || payload.image || '';
     const emailVerified = payload.emailVerified === true;
     const isGuest = payload.isAnonymous === true;
@@ -162,11 +161,10 @@ export class AuthService {
         }
       }
 
-      const username = await generateUsername(
-        tx,
-        displayName,
-        email.split('@')[0],
-      );
+      // Random, Reddit-style: never derived from the email (or name).
+      const username = await generateUsername(tx);
+      // Without a name, show the handle rather than anything from the email.
+      const displayName = payload.name?.trim() || username;
       return tx.user.create({
         data: {
           email,

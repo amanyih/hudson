@@ -6,6 +6,15 @@ import { practiceResult } from '../fixtures/practice-result';
 describe('Hudson API (e2e)', () => {
   let ctx: TestContext;
 
+  /** Picks a username (handles are random at sign-up). */
+  const handle = (user: { token: string }, username: string) =>
+    ctx
+      .http()
+      .patch('/api/user/me/username')
+      .set(bearer(user.token))
+      .send({ username })
+      .expect(200);
+
   beforeAll(async () => {
     ctx = await createTestContext();
   });
@@ -535,8 +544,22 @@ describe('Hudson API (e2e)', () => {
         .expect(400);
     });
 
+    it('never shows the email: no name means the handle is the display name', async () => {
+      const sub = 'no-name-user';
+      const token = await ctx.sign({
+        sub,
+        email: 'private.person@example.test',
+        emailVerified: true,
+      });
+      const me = (await ctx.http().get('/api/user/me').set(bearer(token))).body
+        .data;
+      expect(me.username).not.toContain('private');
+      expect(me.UserData.displayName).toBe(me.username);
+    });
+
     it('serves public profiles by id or username, and badges without login', async () => {
       const user = await ctx.user({ name: 'Sally Carrera' });
+      await handle(user, 'sally_carrera');
       const me = (await ctx.http().get('/api/user/me').set(bearer(user.token)))
         .body.data;
       expect(me.username).toBe('sally_carrera');
@@ -570,10 +593,14 @@ describe('Hudson API (e2e)', () => {
             .username,
         );
       }
-      const [ua, ub, uc] = usernames;
-      expect(ua).toBe('doc_hudson');
-      expect(ub).toMatch(/^doc_hudson_\d{4}$/);
-      expect(uc).toBe('racer');
+      // Random Reddit-style handles: nothing from the name or the email.
+      for (const name of usernames) {
+        expect(name).toMatch(/^[a-z]+_[a-z]+_\d{4}$/);
+        expect(name).not.toContain('doc');
+        expect(name).not.toContain('x1');
+      }
+      expect(new Set(usernames).size).toBe(3);
+      await handle(a, 'doc_hudson');
 
       const check = (u: string, token = b.token) =>
         ctx
@@ -586,6 +613,7 @@ describe('Hudson API (e2e)', () => {
         available: true,
       });
       expect(await check('no')).toMatchObject({ valid: false });
+      expect(await check('doc4')).toMatchObject({ valid: false }); // under 5
       expect(await check('Hudson_Hornet')).toMatchObject({
         username: 'hudson_hornet',
         available: true,
@@ -618,6 +646,9 @@ describe('Hudson API (e2e)', () => {
       const sally = await ctx.user({ name: 'Sally' });
       const mater = await ctx.user({ name: 'Mater' });
       const stranger = await ctx.user({ name: 'Stranger Danger' });
+      await handle(sally, 'sally');
+      await handle(mater, 'mater');
+      await handle(stranger, 'stranger_danger');
       const ids: Record<string, string> = {};
       for (const [key, u] of Object.entries({ sally, mater, stranger })) {
         ids[key] = (
