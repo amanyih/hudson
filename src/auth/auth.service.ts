@@ -11,6 +11,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuthConfig, Config } from '../shared/types/config.type';
 import { UserSelect } from '../user/dto/user.response.dto';
 import { generateUsername } from '../user/username';
+import { ProgressService } from '../progress/progress.service';
+import { NotificationService } from '../notification/notification.service';
 import { JWKS, JwksResolver } from './jwks.provider';
 
 type BetterAuthPayload = JWTPayload & {
@@ -34,7 +36,19 @@ export class AuthService {
     private prisma: PrismaService,
     private configService: ConfigService,
     @Inject(JWKS) private jwks: JwksResolver | null,
+    private progress: ProgressService,
+    private notifications: NotificationService,
   ) {}
+
+  /** Just verified: award the Verified badge (and its XP) right away. */
+  private async onVerified(userId: string) {
+    try {
+      const badges = await this.progress.refresh(userId);
+      if (badges.length) this.notifications.ping([userId]);
+    } catch (error) {
+      this.logger.warn(`Verified badge for ${userId}: ${String(error)}`);
+    }
+  }
 
   /**
    * Verifies a Better Auth JWT (issued by tmcqueen) and returns the matching
@@ -105,11 +119,13 @@ export class AuthService {
     });
     if (existing) {
       if (payload.emailVerified === true && !existing.verified) {
-        return this.prisma.user.update({
+        const updated = await this.prisma.user.update({
           where: { id: existing.id },
           data: { verified: true },
           select: UserSelect,
         });
+        await this.onVerified(updated.id);
+        return updated;
       }
       return existing;
     }
@@ -118,7 +134,11 @@ export class AuthService {
     // username can also collide. Retry, and let the loser read the winner.
     for (let attempt = 0; ; attempt++) {
       try {
-        return await this.provision(payload);
+        const created = await this.provision(payload);
+        if (created.verified && !created.isGuest) {
+          await this.onVerified(created.id);
+        }
+        return created;
       } catch (error) {
         if (
           !(error instanceof Prisma.PrismaClientKnownRequestError) ||

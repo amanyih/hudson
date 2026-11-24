@@ -27,6 +27,7 @@ import { StatsModule } from './stats/stats.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { HealthController } from './health/health.controller';
 import { FriendModule } from './friend/friend.module';
+import { FeedbackModule } from './feedback/feedback.module';
 import { NotificationActionsModule } from './notification-actions/notification-actions.module';
 import { GrowthModule } from './growth/growth.module';
 
@@ -58,6 +59,7 @@ import { GrowthModule } from './growth/growth.module';
     DailyModule,
     NotificationModule,
     FriendModule,
+    FeedbackModule,
     NotificationActionsModule,
     GrowthModule,
   ],

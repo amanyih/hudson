@@ -16,6 +16,11 @@ export class UpdatePreferencesDto {
   @IsIn(NOTIFICATION_GROUP_IDS, { each: true })
   mutedNotifications?: string[];
 
+  /** Finished or skipped the walkthrough (false shows it again). */
+  @IsOptional()
+  @IsBoolean()
+  tourDone?: boolean;
+
   /** Let quick races replay your runs as ghosts. */
   @IsOptional()
   @IsBoolean()

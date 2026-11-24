@@ -25,6 +25,8 @@ export type Totals = {
   podiums: number;
   bestRaceWpm: number;
   friends: number;
+  /** 1 once the account's email is verified. */
+  verified: number;
 };
 
 /** A badge is earned once one total reaches a target. */
@@ -472,6 +474,15 @@ export const BADGE_DEFINITIONS: Definition[] = [
     50,
     BadgeType.SOCIAL,
     atLeast('friends', 1),
+  ),
+  count(
+    'email_verified',
+    'Verified',
+    'Verify your email address.',
+    'check-circle',
+    100,
+    BadgeType.SOCIAL,
+    atLeast('verified', 1),
   ),
   count(
     'friends_10',

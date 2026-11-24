@@ -86,7 +86,7 @@ describe('Hudson API (e2e)', () => {
 
   describe('practice results', () => {
     it('saves results, updates stats, awards badges with XP and notifies', async () => {
-      const user = await ctx.user();
+      const user = await ctx.user({ emailVerified: false });
       const created = await ctx
         .http()
         .post('/api/result')
@@ -1073,6 +1073,121 @@ describe('Hudson API (e2e)', () => {
     });
   });
 
+  describe('verification, walkthrough and feedback', () => {
+    const me = async (token: string) =>
+      (await ctx.http().get('/api/user/me').set(bearer(token))).body.data;
+    const badgeKeys = (user: {
+      UserAchievement: { Badge: { key: string } }[];
+    }) => user.UserAchievement.map(a => a.Badge.key);
+
+    it('verifying the email earns the Verified badge', async () => {
+      const unverified = await ctx.user({ emailVerified: false });
+      expect(badgeKeys(await me(unverified.token))).not.toContain(
+        'email_verified',
+      );
+      // Same account, now verified (the next token says so).
+      const verified = await ctx.user({
+        sub: unverified.sub,
+        email: unverified.email,
+        emailVerified: true,
+      });
+      await me(verified.token);
+      await new Promise(r => setTimeout(r, 300));
+      const after = await me(verified.token);
+      expect(after.verified).toBe(true);
+      expect(badgeKeys(after)).toContain('email_verified');
+      // Accounts that arrive verified (e.g. Google) get it straight away.
+      const google = await ctx.user();
+      await me(google.token);
+      await new Promise(r => setTimeout(r, 300));
+      expect(badgeKeys(await me(google.token))).toContain('email_verified');
+    });
+
+    it('remembers the walkthrough per account', async () => {
+      const user = await ctx.user();
+      expect((await me(user.token)).tourDoneAt).toBeNull();
+      await ctx
+        .http()
+        .patch('/api/user/me/preferences')
+        .set(bearer(user.token))
+        .send({ tourDone: true })
+        .expect(200);
+      expect((await me(user.token)).tourDoneAt).toBeTruthy();
+      await ctx
+        .http()
+        .patch('/api/user/me/preferences')
+        .set(bearer(user.token))
+        .send({ tourDone: false })
+        .expect(200);
+      expect((await me(user.token)).tourDoneAt).toBeNull();
+    });
+
+    it('takes feedback from anyone; only admins read it', async () => {
+      const previous = process.env.ADMIN_EMAILS;
+      const admin = await ctx.user({ email: 'boss@example.test' });
+      process.env.ADMIN_EMAILS = 'boss@example.test';
+      try {
+        const user = await ctx.user({ email: 'fan@example.test' });
+        await ctx
+          .http()
+          .post('/api/feedback')
+          .send({
+            kind: 'bug',
+            message: 'Caret jumps on Safari',
+            page: '/typing/practice',
+            email: 'anon@example.test',
+          })
+          .expect(201);
+        await ctx
+          .http()
+          .post('/api/feedback')
+          .set(bearer(user.token))
+          .send({ kind: 'idea', message: 'Add a Dvorak lesson track' })
+          .expect(201);
+        await ctx
+          .http()
+          .post('/api/feedback')
+          .send({ kind: 'rant', message: 'hello there' })
+          .expect(400);
+
+        await ctx
+          .http()
+          .get('/api/feedback')
+          .set(bearer(user.token))
+          .expect(403);
+        const inbox = (
+          await ctx
+            .http()
+            .get('/api/feedback')
+            .set(bearer(admin.token))
+            .expect(200)
+        ).body.data;
+        expect(inbox.map((f: { kind: string }) => f.kind)).toEqual([
+          'idea',
+          'bug',
+        ]);
+        expect(inbox[0]).toMatchObject({ email: 'fan@example.test' });
+        expect(inbox[1]).toMatchObject({
+          email: 'anon@example.test',
+          page: '/typing/practice',
+        });
+        await ctx
+          .http()
+          .patch(`/api/feedback/${inbox[1].id}`)
+          .set(bearer(admin.token))
+          .send({ status: 'done' })
+          .expect(200);
+        const open = (
+          await ctx.http().get('/api/feedback').set(bearer(admin.token))
+        ).body.data;
+        expect(open).toHaveLength(1);
+      } finally {
+        if (previous === undefined) delete process.env.ADMIN_EMAILS;
+        else process.env.ADMIN_EMAILS = previous;
+      }
+    });
+  });
+
   describe('actionable notifications', () => {
     const list = async (token: string) =>
       (await ctx.http().get('/api/notification').set(bearer(token)).expect(200))
@@ -1132,7 +1247,11 @@ describe('Hudson API (e2e)', () => {
 
     it('joins or declines race invites, and dismisses notifications', async () => {
       const host = await ctx.user();
-      const [joiner, decliner] = await Promise.all([ctx.user(), ctx.user()]);
+      // Unverified: no Verified badge notification in their lists.
+      const [joiner, decliner] = await Promise.all([
+        ctx.user({ emailVerified: false }),
+        ctx.user({ emailVerified: false }),
+      ]);
       const ids = [await idOf(joiner.token), await idOf(decliner.token)];
       const race = (
         await ctx

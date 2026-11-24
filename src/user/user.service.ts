@@ -104,8 +104,11 @@ export class UserService {
           ? { mutedNotifications: [...new Set(dto.mutedNotifications)] }
           : {}),
         ...(dto.allowGhost !== undefined ? { allowGhost: dto.allowGhost } : {}),
+        ...(dto.tourDone !== undefined
+          ? { tourDoneAt: dto.tourDone ? new Date() : null }
+          : {}),
       },
-      select: { mutedNotifications: true, allowGhost: true },
+      select: { mutedNotifications: true, allowGhost: true, tourDoneAt: true },
     });
   }
 
@@ -219,6 +222,7 @@ export class UserService {
       select: {
         id: true,
         username: true,
+        verified: true,
         createdAt: true,
         UserData: {
           select: {

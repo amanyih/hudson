@@ -122,7 +122,7 @@ export class ProgressService {
   }
 
   private async totals(tx: Tx, userId: string): Promise<Totals> {
-    const [[practice], days, [races], friends] = await Promise.all([
+    const [[practice], days, [races], friends, account] = await Promise.all([
       tx.$queryRaw<
         {
           tests: bigint;
@@ -192,6 +192,7 @@ export class ProgressService {
           OR: [{ requesterId: userId }, { addresseeId: userId }],
         },
       }),
+      tx.user.findUnique({ where: { id: userId }, select: { verified: true } }),
     ]);
 
     return {
@@ -217,6 +218,7 @@ export class ProgressService {
       podiums: Number(races.podiums),
       bestRaceWpm: races.bestWpm ?? 0,
       friends,
+      verified: account?.verified ? 1 : 0,
     };
   }
 }

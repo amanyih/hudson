@@ -21,6 +21,7 @@ const createUserSelect = (): UserFields => {
     isGuest: true,
     mutedNotifications: true,
     allowGhost: true,
+    tourDoneAt: true,
   };
   return userFields;
 };

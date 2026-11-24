@@ -1,18 +1,11 @@
-import {
-  Body,
-  Controller,
-  ForbiddenException,
-  Get,
-  HttpCode,
-  Post,
-  Query,
-} from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Post, Query } from '@nestjs/common';
 import { User } from '@prisma/client';
 import { IsIn, IsInt, IsOptional, IsUUID, Max, Min } from 'class-validator';
 import { Type } from 'class-transformer';
 import { GetUser } from '../auth/decorator/get-user.decorator';
 import { Public } from '../auth/decorator/public.decorator';
 import { GrowthService } from './growth.service';
+import { assertAdmin } from '../auth/admin';
 
 class ShareDto {
   @IsIn(['race', 'test', 'daily'])
@@ -54,13 +47,7 @@ export class GrowthController {
   /** Weekly growth numbers, for the emails in ADMIN_EMAILS only. */
   @Get('weekly')
   weekly(@Query() q: WeeksDto, @GetUser() user: User) {
-    const admins = (process.env.ADMIN_EMAILS ?? '')
-      .split(',')
-      .map(e => e.trim().toLowerCase())
-      .filter(Boolean);
-    if (!admins.includes(user.email.toLowerCase())) {
-      throw new ForbiddenException('Admins only');
-    }
+    assertAdmin(user);
     return this.growth.weekly(q.weeks ?? 8);
   }
 }

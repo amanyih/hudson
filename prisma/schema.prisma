@@ -28,6 +28,8 @@ model User {
   mutedNotifications String[] @default([])
   /// Lets quick races replay this user's runs as ghosts.
   allowGhost        Boolean  @default(true)
+  /// When they finished (or skipped) the newcomer walkthrough; null = show it.
+  tourDoneAt        DateTime?
 
   Result          Result[]
   UserData        UserData?
@@ -42,6 +44,28 @@ model User {
   FriendRequestsSent     Friendship[] @relation("FriendRequester")
   FriendRequestsReceived Friendship[] @relation("FriendAddressee")
   DailyPlays             DailyPlay[]
+  Feedback               Feedback[]
+}
+
+/// Bug reports, feature ideas and other feedback sent from the site.
+model Feedback {
+  id        String   @id @default(uuid())
+  /// bug | idea | other
+  kind      String
+  message   String
+  /// The page they were on.
+  page      String?
+  /// Where to reply (signed-out senders may leave one).
+  email     String?
+  userAgent String?
+  /// new | seen | done
+  status    String   @default("new")
+  userId    String?
+  createdAt DateTime @default(now())
+
+  User User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
 }
 
 /// Running per-key totals across all of a user's practice, per language.
