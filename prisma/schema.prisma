@@ -224,12 +224,18 @@ model Race {
   template       String?
   /// The follow-up race created from this one, if any.
   rematchId      String?
+  /// Made by Quick race matchmaking: starts by itself at quickStartAt.
+  quick          Boolean    @default(false)
+  quickStartAt   DateTime?
+  /// Recorded runs filling a quick race (see ghosts.ts). Never racers.
+  ghosts         Json?
   userId         String
 
   RaceResult RaceResult[]
   User       User         @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([isPublic, status, createdAt])
+  @@index([quick, status, language])
   @@index([userId])
 }
 

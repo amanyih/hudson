@@ -154,11 +154,16 @@ export class ProgressService {
         }[]
       >`
         SELECT
-          COUNT(*) FILTER (WHERE "completionTime" IS NOT NULL) AS "completed",
-          COUNT(*) FILTER (WHERE "isWinner") AS "wins",
-          COUNT(*) FILTER (WHERE "completionTime" IS NOT NULL AND "rank" BETWEEN 1 AND 3) AS "podiums",
-          MAX("wpm") FILTER (WHERE "completionTime" IS NOT NULL) AS "bestWpm"
-        FROM "RaceResult" WHERE "userId" = ${userId}
+          COUNT(*) FILTER (WHERE rr."completionTime" IS NOT NULL) AS "completed",
+          COUNT(*) FILTER (WHERE rr."isWinner") AS "wins",
+          -- A podium needs someone to beat (ghosts aren't racers).
+          COUNT(*) FILTER (
+            WHERE rr."completionTime" IS NOT NULL AND rr."rank" BETWEEN 1 AND 3
+              AND cardinality(r."participants") >= 2
+          ) AS "podiums",
+          MAX(rr."wpm") FILTER (WHERE rr."completionTime" IS NOT NULL) AS "bestWpm"
+        FROM "RaceResult" rr JOIN "Race" r ON r."id" = rr."raceId"
+        WHERE rr."userId" = ${userId}
       `,
       tx.friendship.count({
         where: {

@@ -30,6 +30,16 @@ import {
 import { generateRaceName } from './race-name';
 import { rankFinishers, scoreFinish, WinRuleId } from './race-scoring';
 import { ProgressTrack } from './progress-track';
+import {
+  curveFromPractice,
+  curveFromRace,
+  Ghost,
+  ghostFinishMs,
+  ghostPosition,
+  ghostWpm,
+} from './ghosts';
+import { randomUUID } from 'node:crypto';
+import { rankedResult, publicTypist } from '../result/ranked';
 import { GrowthService, NEW_RACER_MS } from '../growth/growth.service';
 import { RACE_TEMPLATES } from './race-templates';
 import { RaceTextService } from './race-text.service';
@@ -38,6 +48,11 @@ import { RaceTextService } from './race-text.service';
 const STALE_LOBBY_MS = 2 * 60 * 60 * 1000;
 /** Most racers on one grid (watchers are unlimited). */
 export const MAX_RACERS = 50;
+
+/** A quick race fills up to this many racers with ghosts. */
+export const QUICK_RACE_SIZE = 3;
+/** How often ghosts' positions go out while a race runs. */
+const GHOST_TICK_MS = 200;
 
 /** Finishes arriving slightly after the deadline (network latency) count. */
 const DEADLINE_GRACE_MS = 2_000;
@@ -55,6 +70,8 @@ type Profile = {
   wins: number;
   /** A guest (no account): no public profile to link to. */
   guest: boolean;
+  /** A replay of someone's real run, not a live racer (see ghosts.ts). */
+  ghost?: boolean;
 };
 
 export type RaceParticipantState = Profile & {
@@ -105,6 +122,9 @@ export type RaceState = {
   results: RaceResultState[];
   /** Set once someone starts a rematch of this race. */
   rematchId: string | null;
+  /** Made by Quick race: starts by itself at quickStartAt. */
+  quick: boolean;
+  quickStartAt: string | null;
   createdAt: string;
 };
 
@@ -171,7 +191,12 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
   /** Re-arm timers for races that were in flight when the server stopped. */
   async onApplicationBootstrap() {
     const inFlight = await this.prisma.race.findMany({
-      where: { status: { in: [RaceStatus.COUNTDOWN, RaceStatus.RUNNING] } },
+      where: {
+        OR: [
+          { status: { in: [RaceStatus.COUNTDOWN, RaceStatus.RUNNING] } },
+          { status: RaceStatus.WAITING, quick: true },
+        ],
+      },
     });
     for (const race of inFlight) this.schedule(race);
     if (inFlight.length) {
@@ -188,6 +213,25 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
     this.clearTimers(race.id);
     const handles: NodeJS.Timeout[] = [];
     const now = Date.now();
+    if (race.status === RaceStatus.WAITING && race.quick && race.quickStartAt) {
+      handles.push(
+        setTimeout(
+          () =>
+            void this.autoStart(race.id).catch(error =>
+              this.logger.error(`Auto-starting race ${race.id} failed`, error),
+            ),
+          Math.max(0, race.quickStartAt.getTime() - now),
+        ),
+      );
+    }
+    const ghosts = ghostsOf(race);
+    if (
+      ghosts.length &&
+      (race.status === RaceStatus.COUNTDOWN ||
+        race.status === RaceStatus.RUNNING)
+    ) {
+      handles.push(this.ghostTicker(race, ghosts));
+    }
     if (race.status === RaceStatus.COUNTDOWN) {
       handles.push(
         setTimeout(
@@ -211,6 +255,34 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       );
     }
     this.timers.set(race.id, handles);
+  }
+
+  /** Moves the ghosts along while the race runs (their progress events). */
+  private ghostTicker(race: Race, ghosts: Ghost[]) {
+    const length = Array.from(race.text).length;
+    const start = race.startTime.getTime();
+    const last = new Map<string, number>();
+    const ticker = setInterval(() => {
+      const elapsed = Date.now() - start;
+      if (elapsed <= 0) return;
+      let moving = false;
+      for (const ghost of ghosts) {
+        const position = ghostPosition(ghost, elapsed, length);
+        if (position < length) moving = true;
+        if (last.get(ghost.id) === position) continue;
+        last.set(ghost.id, position);
+        this.events.emit(
+          'progress',
+          race.id,
+          ghost.id,
+          position,
+          ghostWpm(position, elapsed),
+        );
+      }
+      if (!moving) clearInterval(ticker);
+    }, GHOST_TICK_MS);
+    ticker.unref();
+    return ticker;
   }
 
   private clearTimers(raceId: string) {
@@ -636,11 +708,208 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
         data: { participants: { push: userId } },
       });
     });
+    const ready = await this.hurryQuick(updated);
     this.events.emit('state', raceId);
-    if (updated.participants.includes(userId) && race.userId !== userId) {
+    if (ready.participants.includes(userId) && race.userId !== userId) {
       void this.noteArrival(raceId, userId);
     }
-    return this.buildState(updated);
+    return this.buildState(ready);
+  }
+
+  /** A second racer in a quick lobby: start soon rather than at the latest. */
+  private async hurryQuick(race: Race): Promise<Race> {
+    if (
+      !race.quick ||
+      race.status !== RaceStatus.WAITING ||
+      race.participants.length < 2 ||
+      !race.quickStartAt
+    ) {
+      return race;
+    }
+    const soon = new Date(Date.now() + this.raceConfig.quickJoinedMs);
+    if (race.quickStartAt <= soon) return race;
+    const { count } = await this.prisma.race.updateMany({
+      where: { id: race.id, status: RaceStatus.WAITING },
+      data: { quickStartAt: soon },
+    });
+    if (!count) return race;
+    const updated = await this.findRace(race.id);
+    this.schedule(updated);
+    return updated;
+  }
+
+  // ------------------------------------------------------------- quick race
+
+  /**
+   * Matchmaking: the fullest open quick lobby in this language that has
+   * room, or a new one. Serialised per language so two people pressing
+   * "Quick race" at once land together instead of in two empty lobbies.
+   */
+  async quick(userId: string, language = 'english'): Promise<RaceState> {
+    const template = RACE_TEMPLATES.classic;
+    // A lobby about to start is too late to join (no time to get ready).
+    const lastCall = Math.min(1_000, this.raceConfig.quickJoinedMs / 2);
+    const { race, created } = await this.prisma.$transaction(async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`quick-race:${language}`}))`;
+      const open = await tx.race.findMany({
+        where: {
+          quick: true,
+          status: RaceStatus.WAITING,
+          language,
+          quickStartAt: { gt: new Date(Date.now() + lastCall) },
+        },
+        orderBy: { createdAt: 'asc' },
+      });
+      const mine = open.find(r => r.participants.includes(userId));
+      if (mine) return { race: mine, created: false };
+      const best = open
+        .filter(r => r.participants.length < MAX_RACERS)
+        .sort((a, b) => b.participants.length - a.participants.length)[0];
+      if (best) {
+        const race = await tx.race.update({
+          where: { id: best.id },
+          data: { participants: { push: userId } },
+        });
+        return { race, created: false };
+      }
+      const race = await tx.race.create({
+        data: {
+          name: generateRaceName(),
+          subMode: template.subMode,
+          hasNumbers: template.hasNumbers,
+          hasPunctuation: template.hasPunctuation,
+          winRule: template.winRule as WinRule,
+          minAccuracy: template.minAccuracy,
+          template: 'classic',
+          language,
+          isPublic: true,
+          quick: true,
+          quickStartAt: new Date(Date.now() + this.raceConfig.quickFillMs),
+          text: this.text.generate({
+            words: template.subMode,
+            language: language as Language,
+            punctuation: template.hasPunctuation,
+            numbers: template.hasNumbers,
+          }),
+          startTime: new Date(),
+          participants: [userId],
+          invitedUsers: [],
+          userId,
+        },
+      });
+      return { race, created: true };
+    });
+
+    if (created) {
+      this.growth.record('race_created', {
+        userId,
+        raceId: race.id,
+        meta: { template: 'classic', quick: true },
+      });
+      this.schedule(race);
+      return this.buildState(race);
+    }
+    const ready = await this.hurryQuick(race);
+    this.events.emit('state', race.id);
+    if (race.userId !== userId) void this.noteArrival(race.id, userId);
+    return this.buildState(ready);
+  }
+
+  /**
+   * A quick lobby's time is up: drop it if nobody is here any more,
+   * otherwise fill it with ghosts and start the countdown.
+   */
+  async autoStart(raceId: string): Promise<void> {
+    const race = await this.prisma.race.findUnique({ where: { id: raceId } });
+    if (!race || race.status !== RaceStatus.WAITING || !race.quick) return;
+    const here = race.participants.filter(id => this.isConnected(raceId, id));
+    if (here.length === 0) {
+      await this.prisma.race.updateMany({
+        where: { id: raceId, status: RaceStatus.WAITING },
+        data: { status: RaceStatus.CANCELLED },
+      });
+      this.forget(raceId);
+      this.events.emit('state', raceId);
+      return;
+    }
+    await this.beginCountdown(race);
+  }
+
+  /**
+   * Real runs to race against: finished race timelines first, then ranked
+   * practice tests, from public typists near the racers' own speed.
+   */
+  private async pickGhosts(race: Race, need: number): Promise<Ghost[]> {
+    if (need <= 0) return [];
+    const humans = race.participants;
+    const [skill] = await this.prisma.$queryRaw<{ wpm: number | null }[]>`
+      SELECT AVG(NULLIF(ud."personalBest", 0)) AS "wpm"
+      FROM "UserData" ud WHERE ud."userId" IN (${Prisma.join(humans)})
+    `;
+    const target = skill?.wpm ?? 45;
+    type Candidate = {
+      userId: string;
+      username: string;
+      displayName: string;
+      avatar: string;
+      wpm: number;
+      timeline?: number[];
+      keySpacing?: number[];
+      rawWpm?: number;
+    };
+    const fromRaces = await this.prisma.$queryRaw<Candidate[]>`
+      SELECT rr."userId", u."username",
+        COALESCE(NULLIF(ud."displayName", ''), u."username") AS "displayName",
+        COALESCE(ud."avatar", '') AS "avatar", rr."wpm", rr."timeline"
+      FROM "RaceResult" rr
+      JOIN "Race" r ON r."id" = rr."raceId"
+      JOIN "User" u ON u."id" = rr."userId"
+      LEFT JOIN "UserData" ud ON ud."userId" = rr."userId"
+      WHERE rr."completionTime" IS NOT NULL
+        AND cardinality(rr."timeline") >= 8
+        AND r."language" = ${race.language}
+        AND ${publicTypist(Prisma.raw('rr."userId"'))}
+        AND rr."userId" NOT IN (${Prisma.join(humans)})
+      ORDER BY ABS(rr."wpm" - ${target}) LIMIT 40
+    `;
+    const fromPractice = await this.prisma.$queryRaw<Candidate[]>`
+      SELECT r."userId", u."username",
+        COALESCE(NULLIF(ud."displayName", ''), u."username") AS "displayName",
+        COALESCE(ud."avatar", '') AS "avatar", r."wpm", r."rawWpm", r."keySpacing"
+      FROM "Result" r
+      JOIN "User" u ON u."id" = r."userId"
+      LEFT JOIN "UserData" ud ON ud."userId" = r."userId"
+      WHERE ${rankedResult()} AND ${publicTypist()}
+        AND r."testLanguage" = ${race.language}
+        AND cardinality(r."keySpacing") >= 30
+        AND r."userId" NOT IN (${Prisma.join(humans)})
+      ORDER BY ABS(r."wpm" - ${target}) LIMIT 40
+    `;
+
+    // Some variety: shuffle within the closest few, one ghost per typist.
+    const ghosts: Ghost[] = [];
+    const used = new Set<string>();
+    for (const pool of [fromRaces, fromPractice]) {
+      const near = pool.slice(0, 12).sort(() => Math.random() - 0.5);
+      for (const c of [...near, ...pool.slice(12)]) {
+        if (ghosts.length >= need) return ghosts;
+        if (used.has(c.userId)) continue;
+        const samples = c.timeline
+          ? curveFromRace(c.timeline)
+          : curveFromPractice(c.keySpacing ?? [], c.wpm, c.rawWpm ?? 0);
+        if (!samples) continue;
+        used.add(c.userId);
+        ghosts.push({
+          id: `ghost-${randomUUID()}`,
+          username: c.username,
+          displayName: c.displayName,
+          avatar: c.avatar,
+          source: c.timeline ? 'race' : 'practice',
+          samples,
+        });
+      }
+    }
+    return ghosts;
   }
 
   /** A brand-new racer whose first race is someone else's lobby came from a link. */
@@ -675,10 +944,19 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
     if (race.userId !== userId) {
       throw new ForbiddenException('Only the host can start this race');
     }
-    if (race.participants.length < 2) {
+    // Quick races fill empty seats with ghosts, so one racer is enough.
+    if (!race.quick && race.participants.length < 2) {
       throw new BadRequestException('At least two racers are needed to start');
     }
+    return this.beginCountdown(race);
+  }
 
+  /** WAITING → COUNTDOWN (quick races get their ghosts here). */
+  private async beginCountdown(race: Race): Promise<RaceState> {
+    const raceId = race.id;
+    const ghosts = race.quick
+      ? await this.pickGhosts(race, QUICK_RACE_SIZE - race.participants.length)
+      : [];
     const { countdownMs, msPerWord, minDurationMs, maxDurationMs } =
       this.raceConfig;
     const startTime = new Date(Date.now() + countdownMs);
@@ -695,6 +973,9 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
         startTime,
         startedAt: startTime,
         endsAt,
+        ...(ghosts.length
+          ? { ghosts: ghosts as unknown as Prisma.InputJsonValue }
+          : {}),
       },
     });
     if (!count) throw new BadRequestException('Race has already started');
@@ -905,10 +1186,12 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
         .map(id => ({ id, position: progress.get(id) ?? 0 }))
         .sort((a, b) => b.position - a.position);
 
+      // Winning takes an opponent: a solo run (ghosts don't count) has none.
+      const contested = race.participants.length >= 2;
       for (const [index, result] of finishers.entries()) {
         await tx.raceResult.update({
           where: { id: result.id },
-          data: { rank: index + 1, isWinner: index === 0 },
+          data: { rank: index + 1, isWinner: contested && index === 0 },
         });
       }
       for (const [index, racer] of dnf.entries()) {
@@ -1276,18 +1559,39 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       ...new Set([race.userId, ...race.participants]),
     ]);
     const finished = new Map(results.map(r => [r.userId, r]));
-    // Finishing order is known as soon as people cross the line.
-    const place = new Map(
-      results
-        .filter(r => r.completionTime != null)
-        .sort((a, b) => a.completionTime - b.completionTime)
-        .map((r, index) => [r.userId, index + 1]),
-    );
     const progress = this.progress.get(race.id);
     const textLength = Array.from(race.text).length;
     const started =
       race.status !== RaceStatus.WAITING &&
       race.status !== RaceStatus.CANCELLED;
+
+    // Ghosts run on the race clock until it ends (the last finish, or the
+    // deadline if nobody finished).
+    const ghosts = started ? ghostsOf(race) : [];
+    const lastFinish = Math.max(0, ...results.map(r => r.completionTime ?? 0));
+    const ghostClock =
+      race.status === RaceStatus.RUNNING || race.status === RaceStatus.COUNTDOWN
+        ? Date.now() - race.startTime.getTime()
+        : lastFinish ||
+          (race.endsAt ? race.endsAt.getTime() - race.startTime.getTime() : 0);
+    const ghostFinish = new Map(
+      ghosts.map(g => [g.id, ghostFinishMs(g, textLength)]),
+    );
+
+    // Finishing order on the track (ghosts included) is known as soon as
+    // people cross the line. Official ranks come from results (no ghosts).
+    const place = new Map(
+      [
+        ...results
+          .filter(r => r.completionTime != null)
+          .map(r => ({ id: r.userId, ms: r.completionTime })),
+        ...ghosts
+          .map(g => ({ id: g.id, ms: ghostFinish.get(g.id) }))
+          .filter(g => g.ms != null && g.ms <= ghostClock),
+      ]
+        .sort((a, b) => a.ms - b.ms)
+        .map((r, index) => [r.id, index + 1]),
+    );
 
     return {
       id: race.id,
@@ -1305,25 +1609,48 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       text: started ? race.text : '',
       host: profiles.get(race.userId),
       invitedUsers: race.invitedUsers,
-      participants: race.participants.map(id => {
-        const result = finished.get(id);
-        const position =
-          result?.completionTime != null
-            ? textLength
-            : (progress?.get(id) ?? 0);
-        return {
-          ...profiles.get(id),
-          place: place.get(id) ?? null,
-          position,
-          wpm:
-            result?.wpm ??
-            (race.status === RaceStatus.RUNNING
-              ? this.liveWpm(position, race.startTime)
-              : 0),
-          finished: result?.completionTime != null,
-          connected: this.isConnected(race.id, id),
-        };
-      }),
+      participants: race.participants
+        .map(id => {
+          const result = finished.get(id);
+          const position =
+            result?.completionTime != null
+              ? textLength
+              : (progress?.get(id) ?? 0);
+          return {
+            ...profiles.get(id),
+            place: place.get(id) ?? null,
+            position,
+            wpm:
+              result?.wpm ??
+              (race.status === RaceStatus.RUNNING
+                ? this.liveWpm(position, race.startTime)
+                : 0),
+            finished: result?.completionTime != null,
+            connected: this.isConnected(race.id, id),
+          };
+        })
+        .concat(
+          ghosts.map(g => {
+            const position = ghostPosition(g, ghostClock, textLength);
+            return {
+              id: g.id,
+              username: g.username,
+              displayName: g.displayName,
+              avatar: g.avatar,
+              bestWpm: 0,
+              xp: 0,
+              races: 0,
+              wins: 0,
+              guest: false,
+              ghost: true,
+              place: place.get(g.id) ?? null,
+              position,
+              wpm: ghostWpm(position, Math.max(1, ghostClock)),
+              finished: place.has(g.id),
+              connected: true,
+            };
+          }),
+        ),
       startTime: started ? race.startTime.toISOString() : null,
       endsAt: race.endsAt?.toISOString() ?? null,
       serverTime: new Date().toISOString(),
@@ -1342,9 +1669,16 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
         mistakes: r.mistakes,
       })),
       rematchId: race.rematchId,
+      quick: race.quick,
+      quickStartAt: race.quickStartAt?.toISOString() ?? null,
       createdAt: race.createdAt.toISOString(),
     };
   }
+}
+
+/** The ghosts stored on a race (none for ordinary races). */
+function ghostsOf(race: Race): Ghost[] {
+  return Array.isArray(race.ghosts) ? (race.ghosts as unknown as Ghost[]) : [];
 }
 
 export function ordinal(n: number) {

@@ -190,3 +190,10 @@ export class RaceListQueryDto extends PaginationDto {
   @Max(1000)
   maxWords?: number;
 }
+
+/** Quick race: join the fullest open quick lobby in a language, or open one. */
+export class QuickRaceDto {
+  @IsOptional()
+  @IsIn(LANGUAGES)
+  language: string = 'english';
+}

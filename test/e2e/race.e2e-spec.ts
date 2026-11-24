@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Socket } from 'socket.io-client';
+import { practiceResult } from '../fixtures/practice-result';
 import {
   bearer,
   createTestContext,
@@ -14,8 +15,13 @@ type State = {
   status: string;
   text: string;
   host: { id: string };
+  quick?: boolean;
+  quickStartAt?: string | null;
   participants: {
     id: string;
+    ghost?: boolean;
+    displayName?: string;
+    position?: number;
     finished: boolean;
     connected: boolean;
     place: number | null;
@@ -631,6 +637,107 @@ describe('Races (e2e)', () => {
       16,
       Array.from(running.text).length,
     ]);
+  });
+
+  describe('quick race', () => {
+    const quick = (user: TestUser) =>
+      ctx
+        .http()
+        .post('/api/race/quick')
+        .set(bearer(user.token))
+        .send({})
+        .expect(201)
+        .then(res => res.body.data as State);
+
+    it('puts people who press it together into one lobby that starts sooner', async () => {
+      const [a, b, c] = await Promise.all([ctx.user(), ctx.user(), ctx.user()]);
+      // Pressed at the same moment: still one lobby.
+      const [first, second] = await Promise.all([quick(a), quick(b)]);
+      expect(second.id).toBe(first.id);
+      const third = await quick(c);
+      expect(third.id).toBe(first.id);
+      expect(third.quick).toBe(true);
+      expect(third.participants).toHaveLength(3);
+      // Pressing again doesn't make a second seat or lobby.
+      expect((await quick(a)).participants).toHaveLength(3);
+      const stored = await ctx.prisma.race.findUniqueOrThrow({
+        where: { id: first.id },
+      });
+      expect(stored.isPublic).toBe(true);
+      // A second racer moved the start up to "soon".
+      expect(stored.quickStartAt!.getTime()).toBeLessThanOrEqual(
+        Date.now() + 400,
+      );
+    });
+
+    it('starts by itself, filling seats with labelled ghosts of real runs', async () => {
+      // A verified typist's ranked practice run to replay.
+      const typist = await ctx.user({ name: 'Recorded Typist' });
+      await ctx
+        .http()
+        .post('/api/result')
+        .set(bearer(typist.token))
+        .send(practiceResult({ wpm: 70 }))
+        .expect(201);
+
+      const me = await ctx.user();
+      const lobby = await quick(me);
+      const socket = await ctx.socket(me.token);
+      const counting = waitFor<State>(
+        socket,
+        'race:state',
+        s => s.status === 'COUNTDOWN',
+        5_000,
+      );
+      expect((await emit(socket, 'race:watch', { raceId: lobby.id })).ok).toBe(
+        true,
+      );
+      const state = await counting;
+      const ghosts = state.participants.filter(p => p.ghost);
+      expect(ghosts).toHaveLength(1); // only one recording exists
+      expect(ghosts[0].id).toMatch(/^ghost-/);
+      expect(ghosts[0].displayName).toBe('Recorded Typist');
+
+      // The ghost moves during the race…
+      const moved = await waitFor<{
+        updates: { userId: string; position: number }[];
+      }>(
+        socket,
+        'race:progress-batch',
+        b => b.updates.some(u => u.userId === ghosts[0].id && u.position > 0),
+        5_000,
+      );
+      expect(moved).toBeTruthy();
+
+      // …but never gets a result or a win.
+      const running = await ctx.prisma.race.findUniqueOrThrow({
+        where: { id: lobby.id },
+      });
+      const done = waitFor<State>(
+        socket,
+        'race:state',
+        s => s.status === 'FINISHED',
+        5_000,
+      );
+      await emit(socket, 'race:finish', {
+        raceId: lobby.id,
+        typedText: running.text,
+      });
+      const final = await done;
+      expect(final.results.map(r => r.userId)).toHaveLength(1);
+      // Racing only ghosts is a solo run: no win to farm.
+      expect(final.results[0]).toMatchObject({ rank: 1, isWinner: false });
+    }, 20_000);
+
+    it('drops a quick lobby that everyone left', async () => {
+      const me = await ctx.user();
+      const lobby = await quick(me);
+      await new Promise(r => setTimeout(r, 1_200));
+      const stored = await ctx.prisma.race.findUniqueOrThrow({
+        where: { id: lobby.id },
+      });
+      expect(stored.status).toBe('CANCELLED');
+    });
   });
 
   it('ends at the deadline even if nobody finishes', async () => {

@@ -18,6 +18,7 @@ import {
   CreateRaceDto,
   RaceListQueryDto,
   InviteDto,
+  QuickRaceDto,
   UpdateRaceDto,
 } from './dto/create-race.dto';
 import { RaceService } from './race.service';
@@ -31,6 +32,15 @@ const clamp = (value: number) => Math.min(Math.max(value, 1), 100);
 @Controller('race')
 export class RaceController {
   constructor(private readonly raceService: RaceService) {}
+
+  /**
+   * Quick race: puts you in the fullest open quick lobby (or opens one). It
+   * starts by itself within seconds; ghosts fill empty seats.
+   */
+  @Post('quick')
+  quick(@Body() payload: QuickRaceDto, @GetUser() user: User) {
+    return this.raceService.quick(user.id, payload.language);
+  }
 
   @Post()
   create(@Body() payload: CreateRaceDto, @GetUser() user: User) {
