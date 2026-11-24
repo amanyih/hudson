@@ -31,28 +31,24 @@ export function isValidUsername(value: string) {
  * (name, email) goes into them, so a handle never reveals an address.
  * Words are at most 6 letters, so even the 6-digit fallback fits 20.
  */
-const ADJECTIVES = [
-  'agile', 'amber', 'bold', 'brave', 'brisk', 'bright', 'calm', 'clever',
-  'cosmic', 'crisp', 'daring', 'deft', 'eager', 'early', 'easy', 'epic',
-  'fast', 'fierce', 'fleet', 'fluent', 'frosty', 'gentle', 'glad', 'golden',
-  'grand', 'happy', 'hasty', 'honest', 'humble', 'jolly', 'keen', 'kind',
-  'lively', 'lucky', 'lunar', 'mellow', 'merry', 'mighty', 'modest', 'neat',
-  'nimble', 'noble', 'polar', 'proud', 'quick', 'quiet', 'rapid', 'ready',
-  'royal', 'rustic', 'shiny', 'silent', 'silver', 'sleek', 'smooth', 'snappy',
-  'solar', 'speedy', 'steady', 'stellar', 'sunny', 'swift', 'tidy', 'turbo',
-  'vivid', 'warm', 'wild', 'wise', 'witty', 'zesty',
-].filter(w => w.length <= 6);
+const ADJECTIVES = (
+  'agile amber bold brave brisk bright calm clever cosmic crisp ' +
+  'daring deft eager early easy epic fast fierce fleet fluent frosty ' +
+  'gentle glad golden grand happy hasty honest humble jolly keen kind ' +
+  'lively lucky lunar mellow merry mighty modest neat nimble noble ' +
+  'polar proud quick quiet rapid ready royal rustic shiny silent ' +
+  'silver sleek smooth snappy solar speedy steady sunny swift tidy ' +
+  'turbo vivid warm wild wise witty zesty'
+).split(' ');
 
-const NOUNS = [
-  'badger', 'beacon', 'bison', 'canyon', 'comet', 'condor', 'cougar', 'coyote',
-  'crane', 'dingo', 'dolphin', 'eagle', 'ember', 'falcon', 'ferret', 'finch',
-  'fox', 'gazelle', 'gecko', 'glider', 'heron', 'hornet', 'husky', 'ibis',
-  'jaguar', 'kestrel', 'koala', 'lemur', 'lynx', 'magpie', 'marlin', 'meteor',
-  'mustang', 'narwhal', 'ocelot', 'orca', 'osprey', 'otter', 'panda', 'pebble',
-  'pigeon', 'piston', 'puffin', 'quasar', 'raven', 'rocket', 'sparrow', 'spark',
-  'stoat', 'swift', 'tiger', 'toucan', 'turbo', 'walrus', 'weasel', 'whale',
-  'wombat', 'yak', 'zebra', 'zephyr',
-].filter(w => w.length <= 6);
+const NOUNS = (
+  'badger beacon bison canyon comet condor cougar coyote crane dingo ' +
+  'eagle ember falcon ferret finch fox gecko glider heron hornet ' +
+  'husky ibis jaguar koala lemur lynx magpie marlin meteor ocelot ' +
+  'orca osprey otter panda pebble pigeon piston puffin quasar raven ' +
+  'rocket spark stoat swift tiger toucan turbo walrus weasel whale ' +
+  'wombat yak zebra zephyr'
+).split(' ');
 
 const pick = (words: string[]) => words[randomInt(words.length)];
 

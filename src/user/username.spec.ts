@@ -1,8 +1,4 @@
-import {
-  isValidUsername,
-  normalizeUsername,
-  randomUsername,
-} from './username';
+import { isValidUsername, normalizeUsername, randomUsername } from './username';
 
 describe('usernames', () => {
   it('generates Reddit-style handles that are always valid', () => {
