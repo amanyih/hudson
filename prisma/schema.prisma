@@ -267,6 +267,9 @@ model Race {
   quickStartAt   DateTime?
   /// Recorded runs filling a quick race (see ghosts.ts). Never racers.
   ghosts         Json?
+  /// Names racers chose for this race only: { userId: name }. Their
+  /// profile name is untouched.
+  racerNames     Json?
   userId         String
 
   RaceResult RaceResult[]

@@ -73,6 +73,8 @@ type Profile = {
   guest: boolean;
   /** A replay of someone's real run, not a live racer (see ghosts.ts). */
   ghost?: boolean;
+  /** Set when they picked a name for this race: their profile name. */
+  profileName?: string;
 };
 
 export type RaceParticipantState = Profile & {
@@ -497,6 +499,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
           rank: true,
           wpm: true,
           accuracy: true,
+          userId: true,
           participant: {
             select: { UserData: { select: { displayName: true } } },
           },
@@ -513,12 +516,15 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       winRule: race.winRule,
       hasPunctuation: race.hasPunctuation,
       hasNumbers: race.hasNumbers,
-      host: host?.displayName ?? 'A racer',
+      host: racerNamesOf(race)[race.userId] || host?.displayName || 'A racer',
       racers: race.participants.length,
       startedAt: race.startedAt,
       podium: results.map(r => ({
         rank: r.rank,
-        name: r.participant?.UserData?.displayName ?? 'Racer',
+        name:
+          racerNamesOf(race)[r.userId] ||
+          r.participant?.UserData?.displayName ||
+          'Racer',
         wpm: Math.round(r.wpm),
         accuracy: Math.round(r.accuracy * 10) / 10,
       })),
@@ -1512,6 +1518,35 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   /** A racer changed their name or avatar: refresh lobbies they wait in. */
+  /**
+   * Sets (or clears, with an empty name) what a racer is called in one
+   * race. Their profile name doesn't change.
+   */
+  async setRaceName(raceId: string, userId: string, name: string) {
+    const race = await this.findRace(raceId);
+    if (!race.participants.includes(userId)) {
+      throw new ForbiddenException('Join the race to pick a name in it');
+    }
+    if (
+      race.status !== RaceStatus.WAITING &&
+      race.status !== RaceStatus.COUNTDOWN
+    ) {
+      throw new BadRequestException(
+        'Names can only change before the race starts',
+      );
+    }
+    const names = { ...racerNamesOf(race) };
+    const clean = name.trim().replace(/\s+/g, ' ').slice(0, 24);
+    if (clean) names[userId] = clean;
+    else delete names[userId];
+    const updated = await this.prisma.race.update({
+      where: { id: raceId },
+      data: { racerNames: names },
+    });
+    this.events.emit('state', raceId);
+    return this.buildState(updated);
+  }
+
   async racerUpdated(userId: string) {
     const lobbies = await this.prisma.race.findMany({
       where: { status: 'WAITING', participants: { has: userId } },
@@ -1521,15 +1556,16 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   async messages(raceId: string, userId: string) {
-    await this.findVisible(raceId, userId);
+    const race = await this.findVisible(raceId, userId);
     const messages = await this.prisma.message.findMany({
       where: { raceId },
       orderBy: { createdAt: 'desc' },
       take: 100,
     });
-    const names = await this.profiles([
-      ...new Set(messages.map(m => m.senderId)),
-    ]);
+    const names = await this.profiles(
+      [...new Set(messages.map(m => m.senderId))],
+      race,
+    );
     return messages.reverse().map(m => ({
       ...m,
       displayName: names.get(m.senderId)?.displayName ?? 'Racer',
@@ -1544,7 +1580,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
     const message = await this.prisma.message.create({
       data: { raceId, senderId: userId, content },
     });
-    const names = await this.profiles([userId]);
+    const names = await this.profiles([userId], race);
     return {
       ...message,
       displayName: names.get(userId)?.displayName ?? 'Racer',
@@ -1594,7 +1630,15 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
     return elapsed > 0 ? round(position / 5 / (elapsed / 60_000)) : 0;
   }
 
-  private async profiles(ids: string[]): Promise<Map<string, Profile>> {
+  /**
+   * Racers' public profiles. With `race`, a name chosen for that race
+   * replaces the profile name (which is kept in `profileName`).
+   */
+  private async profiles(
+    ids: string[],
+    race?: Pick<Race, 'racerNames'>,
+  ): Promise<Map<string, Profile>> {
+    const named = racerNamesOf(race);
     const [rows, raced] = await Promise.all([
       this.prisma.user.findMany({
         where: { id: { in: ids } },
@@ -1628,10 +1672,13 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
     const map = new Map<string, Profile>();
     for (const id of ids) {
       const row = rows.find(r => r.id === id);
+      const profileName =
+        row?.UserData?.displayName || row?.username || 'Anonymous';
       map.set(id, {
         id,
         username: row?.username ?? '',
-        displayName: row?.UserData?.displayName || row?.username || 'Anonymous',
+        displayName: named[id] || profileName,
+        ...(named[id] && named[id] !== profileName ? { profileName } : {}),
         avatar: row?.UserData?.avatar || '',
         bestWpm: Math.round(row?.UserData?.personalBest ?? 0),
         xp: row?.UserData?.xp ?? 0,
@@ -1648,9 +1695,10 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       where: { raceId: race.id },
       orderBy: [{ rank: 'asc' }, { completionTime: 'asc' }],
     });
-    const profiles = await this.profiles([
-      ...new Set([race.userId, ...race.participants]),
-    ]);
+    const profiles = await this.profiles(
+      [...new Set([race.userId, ...race.participants])],
+      race,
+    );
     const finished = new Map(results.map(r => [r.userId, r]));
     const progress = this.progress.get(race.id);
     const textLength = Array.from(race.text).length;
@@ -1788,6 +1836,14 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       createdAt: race.createdAt.toISOString(),
     };
   }
+}
+
+/** Names racers picked for one race ({ userId: name }). */
+function racerNamesOf(race?: Pick<Race, 'racerNames'>): Record<string, string> {
+  const names = race?.racerNames;
+  return names && typeof names === 'object' && !Array.isArray(names)
+    ? (names as Record<string, string>)
+    : {};
 }
 
 /** The ghosts stored on a race (none for ordinary races). */

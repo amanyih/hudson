@@ -20,6 +20,7 @@ type State = {
   participants: {
     id: string;
     ghost?: boolean;
+    profileName?: string;
     displayName?: string;
     position?: number;
     finished: boolean;
@@ -638,6 +639,44 @@ describe('Races (e2e)', () => {
       16,
       Array.from(running.text).length,
     ]);
+  });
+
+  it('a name picked in a lobby is for that race only', async () => {
+    const { guest, race, guestSocket } = await lobby();
+    const rename = (name: string, token = guest.token) =>
+      ctx
+        .http()
+        .patch(`/api/race/${race.id}/name`)
+        .set(bearer(token))
+        .send({ name });
+    const state = (await rename('  Speedy   McQueen ').expect(200)).body.data;
+    const me = state.participants.find(
+      (p: { id: string }) => p.id !== race.host.id,
+    );
+    expect(me).toMatchObject({
+      displayName: 'Speedy McQueen',
+      profileName: 'Guest',
+    });
+    // The profile keeps its name.
+    const profile = (
+      await ctx.http().get('/api/user/me').set(bearer(guest.token))
+    ).body.data;
+    expect(profile.UserData.displayName).toBe('Guest');
+    // Chat in this race uses the race name.
+    const sent = await emit<{ displayName: string }>(
+      guestSocket,
+      'race:message',
+      { raceId: race.id, content: 'gl hf' },
+    );
+    expect(sent.ok && sent.data.displayName).toBe('Speedy McQueen');
+    // Clearing it goes back to the profile name.
+    const reset = (await rename('').expect(200)).body.data;
+    expect(
+      reset.participants.find((p: { id: string }) => p.id !== race.host.id),
+    ).toMatchObject({ displayName: 'Guest' });
+    // Only racers in this race, and only before it starts.
+    const outsider = await ctx.user();
+    await rename('Nope', outsider.token).expect(403);
   });
 
   describe('quick race', () => {

@@ -19,6 +19,7 @@ import {
   RaceListQueryDto,
   InviteDto,
   QuickRaceDto,
+  RaceNameDto,
   UpdateRaceDto,
 } from './dto/create-race.dto';
 import { RaceService } from './race.service';
@@ -89,6 +90,16 @@ export class RaceController {
     @GetUser() user: User,
   ) {
     return this.raceService.update(id, user.id, dto);
+  }
+
+  /** Your name in this race only (your profile name doesn't change). */
+  @Patch(':id/name')
+  setName(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RaceNameDto,
+    @GetUser() user: User,
+  ) {
+    return this.raceService.setRaceName(id, user.id, dto.name);
   }
 
   @Post(':id/invite')

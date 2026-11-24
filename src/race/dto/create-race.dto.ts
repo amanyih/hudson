@@ -191,6 +191,14 @@ export class RaceListQueryDto extends PaginationDto {
   maxWords?: number;
 }
 
+/** Your name in one race (empty = back to your profile name). */
+export class RaceNameDto {
+  @Transform(trim)
+  @IsString()
+  @MaxLength(24)
+  name: string;
+}
+
 /** Quick race: join the fullest open quick lobby in a language, or open one. */
 export class QuickRaceDto {
   @IsOptional()
