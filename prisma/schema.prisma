@@ -41,6 +41,7 @@ model User {
   LessonProgress         UserLessonProgress[]
   FriendRequestsSent     Friendship[] @relation("FriendRequester")
   FriendRequestsReceived Friendship[] @relation("FriendAddressee")
+  DailyPlays             DailyPlay[]
 }
 
 /// Running per-key totals across all of a user's practice, per language.
@@ -155,6 +156,20 @@ model Result {
   @@index([mode, submode, testLanguage, punctuation, numbers, wpm])
   @@index([createdAt])
   @@index([dailyId, userId, createdAt])
+}
+
+/// A day (UTC) a user played the daily challenge: their daily streak.
+/// Written when a daily result is saved, or merged from a device's local
+/// streak when they sign in.
+model DailyPlay {
+  userId    String
+  /// YYYY-MM-DD (UTC).
+  date      String
+  createdAt DateTime @default(now())
+
+  User User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, date])
 }
 
 /// The same text for everyone, one per day (UTC) and language. Each typist's

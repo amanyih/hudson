@@ -21,7 +21,23 @@ export type Ghost = {
   source: 'race' | 'practice';
   /** [ms since start, characters typed] pairs, flattened, ms ascending. */
   samples: number[];
+  /** Accuracy of the recorded run (0–100), used to score the ghost. */
+  accuracy?: number;
+  /** Set when the race ends: where the ghost placed (never saved to a user). */
+  result?: GhostResult;
 };
+
+export type GhostResult = {
+  rank: number;
+  wpm: number;
+  accuracy: number;
+  score: number;
+  /** ms to finish, or null if the race ended first. */
+  completionTime: number | null;
+};
+
+/** Accuracy for ghosts recorded before accuracy was kept. */
+export const DEFAULT_GHOST_ACCURACY = 96;
 
 const SAMPLE_MS = 250;
 

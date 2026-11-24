@@ -176,10 +176,11 @@ export class ProgressService {
         SELECT
           COUNT(*) FILTER (WHERE rr."completionTime" IS NOT NULL) AS "completed",
           COUNT(*) FILTER (WHERE rr."isWinner") AS "wins",
-          -- A podium needs someone to beat (ghosts aren't racers).
+          -- A podium needs someone to beat: another racer or a ghost.
           COUNT(*) FILTER (
             WHERE rr."completionTime" IS NOT NULL AND rr."rank" BETWEEN 1 AND 3
-              AND cardinality(r."participants") >= 2
+              AND cardinality(r."participants")
+                + COALESCE(jsonb_array_length(r."ghosts"), 0) >= 2
           ) AS "podiums",
           MAX(rr."wpm") FILTER (WHERE rr."completionTime" IS NOT NULL) AS "bestWpm"
         FROM "RaceResult" rr JOIN "Race" r ON r."id" = rr."raceId"

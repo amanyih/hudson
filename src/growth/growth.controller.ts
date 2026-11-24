@@ -15,8 +15,8 @@ import { Public } from '../auth/decorator/public.decorator';
 import { GrowthService } from './growth.service';
 
 class ShareDto {
-  @IsIn(['race', 'test'])
-  target: 'race' | 'test';
+  @IsIn(['race', 'test', 'daily'])
+  target: 'race' | 'test' | 'daily';
 
   @IsIn(['link', 'image', 'native'])
   method: 'link' | 'image' | 'native';

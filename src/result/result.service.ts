@@ -48,6 +48,7 @@ export class ResultService {
   ) {
     if (dto.kind === 'daily') {
       await this.daily.checkResult(dto.dailyId, dto.mode, dto.submode);
+      if (!guest) await this.daily.recordPlay(userId, dto.dailyId);
     } else {
       delete dto.dailyId;
     }
@@ -220,6 +221,38 @@ export class ResultService {
     };
   }
 
+  /**
+   * A daily run on a share: the day, and if it was the typist's first run
+   * (the one that counts), where it placed, plus their daily streak.
+   */
+  private async dailyContext(result: Result) {
+    const [daily, first] = await Promise.all([
+      this.prisma.dailyChallenge.findUnique({
+        where: { id: result.dailyId },
+        select: { date: true, language: true },
+      }),
+      this.prisma.result.findFirst({
+        where: { dailyId: result.dailyId, userId: result.userId },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true },
+      }),
+    ]);
+    if (!daily) return null;
+    const counted = first?.id === result.id;
+    const [standing, streak] = await Promise.all([
+      this.daily.standing(result.dailyId, result.userId),
+      this.daily.streak(result.userId),
+    ]);
+    return {
+      date: daily.date,
+      language: daily.language,
+      counted,
+      rank: counted ? standing.rank : null,
+      entrants: standing.entrants,
+      streak: streak.current,
+    };
+  }
+
   async share(id: string, userId: string) {
     await this.findOwned(id, userId);
     await this.prisma.result.update({ where: { id }, data: { shared: true } });
@@ -266,6 +299,7 @@ export class ResultService {
     delete shared.attemptId;
     return {
       ...shared,
+      daily: result.dailyId ? await this.dailyContext(result) : null,
       best: faster === 0,
       by: {
         displayName:

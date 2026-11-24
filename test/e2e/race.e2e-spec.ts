@@ -29,6 +29,7 @@ type State = {
   rematchId: string | null;
   results: {
     userId: string;
+    ghost?: boolean;
     rank: number;
     wpm: number;
     accuracy: number;
@@ -724,9 +725,20 @@ describe('Races (e2e)', () => {
         typedText: running.text,
       });
       const final = await done;
-      expect(final.results.map(r => r.userId)).toHaveLength(1);
-      // Racing only ghosts is a solo run: no win to farm.
-      expect(final.results[0]).toMatchObject({ rank: 1, isWinner: false });
+      // The ghost is ranked (it didn't finish in time here) beside the racer…
+      expect(final.results).toHaveLength(2);
+      expect(final.results[0]).toMatchObject({ rank: 1, isWinner: true });
+      expect(final.results[1]).toMatchObject({
+        userId: ghosts[0].id,
+        ghost: true,
+        rank: 2,
+        completionTime: null,
+        isWinner: false,
+      });
+      // …but nothing is saved for the typist it replays.
+      expect(
+        await ctx.prisma.raceResult.count({ where: { raceId: lobby.id } }),
+      ).toBe(1);
     }, 20_000);
 
     it('never uses the runs of typists who opted out of ghosts', async () => {

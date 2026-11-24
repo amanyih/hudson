@@ -37,6 +37,7 @@ import {
   ghostFinishMs,
   ghostPosition,
   ghostWpm,
+  DEFAULT_GHOST_ACCURACY,
 } from './ghosts';
 import { randomUUID } from 'node:crypto';
 import { rankedResult, publicTypist } from '../result/ranked';
@@ -84,7 +85,9 @@ export type RaceParticipantState = Profile & {
 };
 
 export type RaceResultState = {
+  /** A user id, or a ghost's id for a ranked ghost (ghost: true). */
   userId: string;
+  ghost?: boolean;
   username: string;
   displayName: string;
   avatar: string;
@@ -853,6 +856,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       displayName: string;
       avatar: string;
       wpm: number;
+      accuracy: number;
       timeline?: number[];
       keySpacing?: number[];
       rawWpm?: number;
@@ -860,7 +864,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
     const fromRaces = await this.prisma.$queryRaw<Candidate[]>`
       SELECT rr."userId", u."username",
         COALESCE(NULLIF(ud."displayName", ''), u."username") AS "displayName",
-        COALESCE(ud."avatar", '') AS "avatar", rr."wpm", rr."timeline"
+        COALESCE(ud."avatar", '') AS "avatar", rr."wpm", rr."accuracy", rr."timeline"
       FROM "RaceResult" rr
       JOIN "Race" r ON r."id" = rr."raceId"
       JOIN "User" u ON u."id" = rr."userId"
@@ -876,7 +880,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
     const fromPractice = await this.prisma.$queryRaw<Candidate[]>`
       SELECT r."userId", u."username",
         COALESCE(NULLIF(ud."displayName", ''), u."username") AS "displayName",
-        COALESCE(ud."avatar", '') AS "avatar", r."wpm", r."rawWpm", r."keySpacing"
+        COALESCE(ud."avatar", '') AS "avatar", r."wpm", r."accuracy", r."rawWpm", r."keySpacing"
       FROM "Result" r
       JOIN "User" u ON u."id" = r."userId"
       LEFT JOIN "UserData" ud ON ud."userId" = r."userId"
@@ -908,6 +912,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
           avatar: c.avatar,
           source: c.timeline ? 'race' : 'practice',
           samples,
+          accuracy: Math.round(c.accuracy * 100) / 100,
         });
       }
     }
@@ -1173,30 +1178,113 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
         where: { raceId, completionTime: { not: null } },
         orderBy: [{ completionTime: 'asc' }, { id: 'asc' }],
       });
-      const ranked = rankFinishers(
-        race.winRule as WinRuleId,
-        finishers.map(r => ({ ...r, completionTime: r.completionTime ?? 0 })),
-        race.minAccuracy,
-      );
-      finishers.splice(0, finishers.length, ...ranked);
-      const finishedIds = new Set(finishers.map(r => r.userId));
       const textLength = Array.from(race.text).length;
       const elapsed = Math.max(1, Date.now() - race.startTime.getTime());
       const progress = this.progressFor(raceId);
-      const dnf = race.participants
-        .filter(id => !finishedIds.has(id))
-        .map(id => ({ id, position: progress.get(id) ?? 0 }))
-        .sort((a, b) => b.position - a.position);
 
-      // Winning takes an opponent: a solo run (ghosts don't count) has none.
-      const contested = race.participants.length >= 2;
-      for (const [index, result] of finishers.entries()) {
+      // Ghosts race on their recording: they finish when it says, if that's
+      // before the deadline, and are scored by the same rule as everyone.
+      // They're ranked but nothing is saved for the typist they replay.
+      const ghosts = ghostsOf(race);
+      const deadline = race.endsAt
+        ? race.endsAt.getTime() - race.startTime.getTime()
+        : elapsed;
+      const ghostRows = ghosts.map(g => {
+        const finishMs = ghostFinishMs(g, textLength);
+        const accuracy = g.accuracy ?? DEFAULT_GHOST_ACCURACY;
+        const done = finishMs !== null && finishMs <= deadline;
+        const wpm = done
+          ? round(textLength / 5 / (Math.max(1, finishMs) / 60_000))
+          : ghostWpm(ghostPosition(g, deadline, textLength), deadline);
+        return {
+          ghost: g,
+          done,
+          id: g.id,
+          wpm,
+          accuracy,
+          score: round(wpm * (accuracy / 100) ** 2),
+          completionTime: done ? finishMs : 0,
+          position: ghostPosition(g, done ? finishMs : deadline, textLength),
+        };
+      });
+
+      type Entry = {
+        id: string;
+        human: boolean;
+        wpm: number;
+        accuracy: number;
+        score: number;
+        completionTime: number;
+        resultId?: string;
+      };
+      const ranked = rankFinishers<Entry>(
+        race.winRule as WinRuleId,
+        [
+          ...finishers.map(r => ({
+            id: r.userId,
+            human: true,
+            wpm: r.wpm,
+            accuracy: r.accuracy,
+            score: r.score,
+            completionTime: r.completionTime ?? 0,
+            resultId: r.id,
+          })),
+          ...ghostRows
+            .filter(g => g.done)
+            .map(g => ({
+              id: g.id,
+              human: false,
+              wpm: g.wpm,
+              accuracy: g.accuracy,
+              score: g.score,
+              completionTime: g.completionTime,
+            })),
+        ],
+        race.minAccuracy,
+      );
+      const finishedIds = new Set(finishers.map(r => r.userId));
+      // Everyone who didn't finish, humans and ghosts, by how far they got.
+      const dnfAll = [
+        ...race.participants
+          .filter(id => !finishedIds.has(id))
+          .map(id => ({ id, human: true, position: progress.get(id) ?? 0 })),
+        ...ghostRows
+          .filter(g => !g.done)
+          .map(g => ({ id: g.id, human: false, position: g.position })),
+      ].sort((a, b) => b.position - a.position);
+      const dnf = dnfAll.filter(r => r.human);
+      const rankOf = new Map<string, number>([
+        ...ranked.map((r, i) => [r.id, i + 1] as const),
+        ...dnfAll.map((r, i) => [r.id, ranked.length + i + 1] as const),
+      ]);
+
+      // Winning takes an opponent (another racer or a ghost).
+      const contested = race.participants.length + ghosts.length >= 2;
+      for (const entry of ranked) {
+        if (!entry.human) continue;
+        const rank = rankOf.get(entry.id);
         await tx.raceResult.update({
-          where: { id: result.id },
-          data: { rank: index + 1, isWinner: contested && index === 0 },
+          where: { id: entry.resultId },
+          data: { rank, isWinner: contested && rank === 1 },
         });
       }
-      for (const [index, racer] of dnf.entries()) {
+      if (ghosts.length) {
+        const placed = ghostRows.map(g => ({
+          ...g.ghost,
+          result: {
+            rank: rankOf.get(g.id),
+            wpm: g.wpm,
+            accuracy: g.done ? g.accuracy : 0,
+            score: g.done ? g.score : 0,
+            completionTime: g.done ? g.completionTime : null,
+          },
+        }));
+        await tx.race.update({
+          where: { id: raceId },
+          data: { ghosts: placed as unknown as Prisma.InputJsonValue },
+        });
+      }
+      for (const racer of dnf) {
         await tx.raceResult.create({
           data: {
             raceId,
@@ -1207,7 +1295,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
             ),
             wpm: round(this.liveWpm(racer.position, race.startTime, elapsed)),
             accuracy: 0,
-            rank: finishers.length + index + 1,
+            rank: rankOf.get(racer.id),
           },
         });
       }
@@ -1215,26 +1303,29 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
         await this.progressService.refreshWithin(tx, userId);
       }
 
-      const total = race.participants.length;
+      const total = race.participants.length + ghosts.length;
       const ordered = [...finishers.map(r => r.userId), ...dnf.map(r => r.id)];
       await tx.notification.createMany({
-        data: ordered.map((userId, index) => {
-          const finished = index < finishers.length;
+        data: ordered.map(userId => {
+          const finished = finishedIds.has(userId);
+          const index = (rankOf.get(userId) ?? total) - 1;
           return {
             userId,
             title: !finished
               ? 'Race over'
-              : index === 0
+              : index === 0 && contested
                 ? `You won "${race.name}"!`
                 : `You finished ${ordinal(index + 1)} of ${total}`,
             description: finished
               ? `"${race.name}" is over. See the full standings.`
               : `"${race.name}" ended before you crossed the line.`,
             type:
-              index === 0 ? NotificationType.SUCCESS : NotificationType.INFO,
+              index === 0 && contested
+                ? NotificationType.SUCCESS
+                : NotificationType.INFO,
             kind: !finished
               ? 'race_dnf'
-              : index === 0
+              : index === 0 && contested
                 ? 'race_won'
                 : index < 3
                   ? 'race_podium'
@@ -1656,20 +1747,41 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       startTime: started ? race.startTime.toISOString() : null,
       endsAt: race.endsAt?.toISOString() ?? null,
       serverTime: new Date().toISOString(),
-      results: results.map(r => ({
-        userId: r.userId,
-        username: profiles.get(r.userId)?.username ?? '',
-        displayName: profiles.get(r.userId)?.displayName ?? 'Anonymous',
-        avatar: profiles.get(r.userId)?.avatar ?? '',
-        guest: profiles.get(r.userId)?.guest ?? false,
-        rank: r.rank,
-        wpm: r.wpm,
-        accuracy: r.accuracy,
-        completionTime: r.completionTime,
-        isWinner: r.isWinner,
-        score: r.score,
-        mistakes: r.mistakes,
-      })),
+      results: results
+        .map(r => ({
+          userId: r.userId,
+          username: profiles.get(r.userId)?.username ?? '',
+          displayName: profiles.get(r.userId)?.displayName ?? 'Anonymous',
+          avatar: profiles.get(r.userId)?.avatar ?? '',
+          guest: profiles.get(r.userId)?.guest ?? false,
+          rank: r.rank,
+          wpm: r.wpm,
+          accuracy: r.accuracy,
+          completionTime: r.completionTime,
+          isWinner: r.isWinner,
+          score: r.score,
+          mistakes: r.mistakes,
+        }))
+        .concat(
+          ghostsOf(race)
+            .filter(g => g.result)
+            .map(g => ({
+              userId: g.id,
+              ghost: true,
+              username: g.username,
+              displayName: g.displayName,
+              avatar: g.avatar,
+              guest: false,
+              rank: g.result.rank,
+              wpm: g.result.wpm,
+              accuracy: g.result.accuracy,
+              completionTime: g.result.completionTime,
+              isWinner: false,
+              score: g.result.score,
+              mistakes: 0,
+            })),
+        )
+        .sort((a, b) => a.rank - b.rank),
       rematchId: race.rematchId,
       quick: race.quick,
       quickStartAt: race.quickStartAt?.toISOString() ?? null,

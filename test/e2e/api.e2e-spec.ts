@@ -903,6 +903,68 @@ describe('Hudson API (e2e)', () => {
       await post(a.token, daily({ ...first, id: undefined })).expect(400);
     });
 
+    it('keeps a daily streak, merges a device streak, and shares the day', async () => {
+      const user = await ctx.user({ name: 'Streaker' });
+      const d = await today();
+      const yesterday = new Date(Date.now() - 86_400_000)
+        .toISOString()
+        .slice(0, 10);
+      // Played yesterday on another device (signed out), today here.
+      const merged = await ctx
+        .http()
+        .post('/api/daily/streak/merge')
+        .set(bearer(user.token))
+        .send({ dates: [yesterday, '2999-01-01', 'nope'] })
+        .expect(201);
+      expect(merged.body.data).toMatchObject({ current: 1, best: 1 });
+
+      const saved = (
+        await ctx
+          .http()
+          .post('/api/result')
+          .set(bearer(user.token))
+          .send(daily(d, { wpm: 64, shared: true }))
+          .expect(201)
+      ).body.data;
+      const streak = (
+        await ctx
+          .http()
+          .get('/api/daily/streak/me')
+          .set(bearer(user.token))
+          .expect(200)
+      ).body.data;
+      expect(streak).toMatchObject({ current: 2, playedToday: true });
+      expect((await today(user.token)).me.streak.current).toBe(2);
+
+      await ctx
+        .http()
+        .post(`/api/result/${saved.id}/share`)
+        .set(bearer(user.token))
+        .expect(201);
+      const shared = (
+        await ctx.http().get(`/api/result/${saved.id}/public`).expect(200)
+      ).body.data;
+      expect(shared.daily).toMatchObject({
+        date: d.date,
+        counted: true,
+        rank: 1,
+        entrants: 1,
+        streak: 2,
+      });
+
+      const day = (
+        await ctx
+          .http()
+          .get(`/api/daily/day?date=${d.date}&language=english`)
+          .expect(200)
+      ).body.data;
+      expect(day).toMatchObject({ id: d.id, entrants: 1, words: 30 });
+      await ctx
+        .http()
+        .get('/api/daily/day?date=2001-01-01&language=english')
+        .expect(404);
+    });
+
     it('shows how close you are to each badge', async () => {
       const user = await ctx.user();
       for (let i = 0; i < 3; i++) {
