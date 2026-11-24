@@ -64,6 +64,11 @@ export class CreateResultDto {
   @IsUUID()
   attemptId?: string;
 
+  /** kind = daily: which day's challenge this run was. */
+  @IsOptional()
+  @IsUUID()
+  dailyId?: string;
+
   // Anything faster than this is not human typing.
   @IsNumber()
   @Min(0)

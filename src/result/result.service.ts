@@ -14,6 +14,7 @@ import { PaginationDto } from '../shared/types/pagination.dto';
 import { CreateResultDto } from './dto/create-result.dto';
 import { LeaderboardQueryDto } from './dto/leaderboard-query.dto';
 import { publicTypist, rankedResult } from './ranked';
+import { DailyService } from '../daily/daily.service';
 import { checkPlausibility } from './result-plausibility';
 
 export type LeaderboardEntry = {
@@ -37,6 +38,7 @@ export class ResultService {
     private progress: ProgressService,
     private keyStats: KeyStatsService,
     private notifications: NotificationService,
+    private daily: DailyService,
   ) {}
 
   async create(
@@ -44,6 +46,11 @@ export class ResultService {
     userId: string,
     { guest = false }: { guest?: boolean } = {},
   ) {
+    if (dto.kind === 'daily') {
+      await this.daily.checkResult(dto.dailyId, dto.mode, dto.submode);
+    } else {
+      delete dto.dailyId;
+    }
     const verdict = checkPlausibility(dto);
     if (verdict.rejected) {
       throw new BadRequestException(

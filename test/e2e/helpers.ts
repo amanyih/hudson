@@ -118,7 +118,7 @@ export async function createTestContext(): Promise<TestContext> {
     async reset() {
       sockets.splice(0).forEach(s => s.disconnect());
       await prisma.$executeRawUnsafe(
-        'TRUNCATE "Message", "RaceResult", "Race", "Notification", "UserAchievement", "Result", "Config", "UserData", "User" CASCADE',
+        'TRUNCATE "Message", "RaceResult", "Race", "Notification", "UserAchievement", "Result", "Config", "UserData", "User", "DailyChallenge" CASCADE',
       );
     },
     async close() {

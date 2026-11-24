@@ -22,6 +22,7 @@ import { ResponseInterceptor } from './interceptors/response.interceptor';
 import { JwtGuard } from './auth/guard/jwt.guard';
 import { NotificationModule } from './notification/notification.module';
 import { ProgressModule } from './progress/progress.module';
+import { DailyModule } from './daily/daily.module';
 import { StatsModule } from './stats/stats.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { HealthController } from './health/health.controller';
@@ -53,6 +54,7 @@ import { GrowthModule } from './growth/growth.module';
     DashboardModule,
     ConfigurationModule,
     RaceModule,
+    DailyModule,
     NotificationModule,
     FriendModule,
     GrowthModule,

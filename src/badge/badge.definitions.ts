@@ -27,6 +27,14 @@ export type Totals = {
   friends: number;
 };
 
+/** A badge is earned once one total reaches a target. */
+export type Goal = { metric: keyof Totals; target: number };
+
+const atLeast = (metric: keyof Totals, target: number): Goal => ({
+  metric,
+  target,
+});
+
 type Definition = {
   key: string;
   name: string;
@@ -34,8 +42,17 @@ type Definition = {
   icon: string;
   xp: number;
   type: BadgeType;
-  rule: (t: Totals) => boolean;
+  goal: Goal;
 };
+
+export const earned = (badge: Pick<Definition, 'goal'>, t: Totals) =>
+  t[badge.goal.metric] >= badge.goal.target;
+
+/** How far along a badge is, e.g. 42 of 50 tests. */
+export const progressToward = (badge: Pick<Definition, 'goal'>, t: Totals) => ({
+  current: Math.min(t[badge.goal.metric], badge.goal.target),
+  target: badge.goal.target,
+});
 
 const speed = (
   wpm: number,
@@ -50,7 +67,7 @@ const speed = (
   icon,
   xp,
   type: BadgeType.WPM,
-  rule: t => t.bestWpm >= wpm,
+  goal: atLeast('bestWpm', wpm),
 });
 
 const count = (
@@ -60,8 +77,8 @@ const count = (
   icon: string,
   xp: number,
   type: BadgeType,
-  rule: (t: Totals) => boolean,
-): Definition => ({ key, name, description, icon, xp, type, rule });
+  goal: Goal,
+): Definition => ({ key, name, description, icon, xp, type, goal });
 
 const HOUR = 60 * 60 * 1000;
 
@@ -89,7 +106,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'flame',
     100,
     BadgeType.WPM,
-    t => t.bestBurst >= 150,
+    atLeast('bestBurst', 150),
   ),
 
   // Accuracy & control
@@ -100,7 +117,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'target',
     100,
     BadgeType.ACCURACY,
-    t => t.accurate95 > 0,
+    atLeast('accurate95', 1),
   ),
   count(
     'accuracy_98',
@@ -109,7 +126,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'target',
     150,
     BadgeType.ACCURACY,
-    t => t.accurate98 > 0,
+    atLeast('accurate98', 1),
   ),
   count(
     'accuracy_100',
@@ -118,7 +135,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'sparkles',
     250,
     BadgeType.ACCURACY,
-    t => t.flawless > 0,
+    atLeast('flawless', 1),
   ),
   count(
     'accuracy_95_x25',
@@ -127,7 +144,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'target',
     300,
     BadgeType.ACCURACY,
-    t => t.accurate95 >= 25,
+    atLeast('accurate95', 25),
   ),
   count(
     'consistency_90',
@@ -136,7 +153,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'activity',
     150,
     BadgeType.ACCURACY,
-    t => t.consistent90 > 0,
+    atLeast('consistent90', 1),
   ),
   count(
     'consistency_95',
@@ -145,7 +162,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'activity',
     250,
     BadgeType.ACCURACY,
-    t => t.consistent95 > 0,
+    atLeast('consistent95', 1),
   ),
 
   // Volume
@@ -156,7 +173,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'flag',
     25,
     BadgeType.TESTS,
-    t => t.tests >= 1,
+    atLeast('tests', 1),
   ),
   count(
     'practice_10_tests',
@@ -165,7 +182,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'check-circle',
     100,
     BadgeType.TESTS,
-    t => t.tests >= 10,
+    atLeast('tests', 10),
   ),
   count(
     'practice_50_tests',
@@ -174,7 +191,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'check-circle',
     150,
     BadgeType.TESTS,
-    t => t.tests >= 50,
+    atLeast('tests', 50),
   ),
   count(
     'practice_100_tests',
@@ -183,7 +200,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'medal',
     250,
     BadgeType.TESTS,
-    t => t.tests >= 100,
+    atLeast('tests', 100),
   ),
   count(
     'practice_250_tests',
@@ -192,7 +209,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'medal',
     400,
     BadgeType.TESTS,
-    t => t.tests >= 250,
+    atLeast('tests', 250),
   ),
   count(
     'practice_500_tests',
@@ -201,7 +218,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'medal',
     600,
     BadgeType.TESTS,
-    t => t.tests >= 500,
+    atLeast('tests', 500),
   ),
   count(
     'practice_1000_tests',
@@ -210,7 +227,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'crown',
     1000,
     BadgeType.TESTS,
-    t => t.tests >= 1000,
+    atLeast('tests', 1000),
   ),
 
   // Time at the keyboard
@@ -221,7 +238,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'clock',
     25,
     BadgeType.TIME,
-    t => t.timeSpentMs >= HOUR / 6,
+    atLeast('timeSpentMs', HOUR / 6),
   ),
   count(
     'practice_60_minutes',
@@ -230,7 +247,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'clock',
     100,
     BadgeType.TIME,
-    t => t.timeSpentMs >= HOUR,
+    atLeast('timeSpentMs', HOUR),
   ),
   count(
     'practice_5_hours',
@@ -239,7 +256,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'clock',
     250,
     BadgeType.TIME,
-    t => t.timeSpentMs >= 5 * HOUR,
+    atLeast('timeSpentMs', 5 * HOUR),
   ),
   count(
     'practice_24_hours',
@@ -248,7 +265,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'infinity',
     750,
     BadgeType.TIME,
-    t => t.timeSpentMs >= 24 * HOUR,
+    atLeast('timeSpentMs', 24 * HOUR),
   ),
   count(
     'endurance_120s',
@@ -257,7 +274,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'timer',
     75,
     BadgeType.TIME,
-    t => t.longTimed > 0,
+    atLeast('longTimed', 1),
   ),
   count(
     'endurance_100_words',
@@ -266,7 +283,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'route',
     75,
     BadgeType.TIME,
-    t => t.longWords > 0,
+    atLeast('longWords', 1),
   ),
 
   // Habits
@@ -277,7 +294,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'calendar',
     75,
     BadgeType.STREAK,
-    t => t.longestStreak >= 3,
+    atLeast('longestStreak', 3),
   ),
   count(
     'streak_7',
@@ -286,7 +303,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'calendar',
     200,
     BadgeType.STREAK,
-    t => t.longestStreak >= 7,
+    atLeast('longestStreak', 7),
   ),
   count(
     'streak_30',
@@ -295,7 +312,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'flame',
     750,
     BadgeType.STREAK,
-    t => t.longestStreak >= 30,
+    atLeast('longestStreak', 30),
   ),
   count(
     'days_10',
@@ -304,7 +321,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'calendar',
     100,
     BadgeType.STREAK,
-    t => t.activeDays >= 10,
+    atLeast('activeDays', 10),
   ),
   count(
     'days_50',
@@ -313,7 +330,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'calendar',
     400,
     BadgeType.STREAK,
-    t => t.activeDays >= 50,
+    atLeast('activeDays', 50),
   ),
 
   // Variety
@@ -324,7 +341,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'quote',
     75,
     BadgeType.SKILL,
-    t => t.punctuationTests >= 10,
+    atLeast('punctuationTests', 10),
   ),
   count(
     'numbers_10',
@@ -333,7 +350,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'hash',
     75,
     BadgeType.SKILL,
-    t => t.numberTests >= 10,
+    atLeast('numberTests', 10),
   ),
   count(
     'amharic_first',
@@ -342,7 +359,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'languages',
     50,
     BadgeType.SKILL,
-    t => t.amharicTests > 0,
+    atLeast('amharicTests', 1),
   ),
   count(
     'amharic_25',
@@ -351,7 +368,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'languages',
     200,
     BadgeType.SKILL,
-    t => t.amharicTests >= 25,
+    atLeast('amharicTests', 25),
   ),
   count(
     'bilingual',
@@ -360,7 +377,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'languages',
     100,
     BadgeType.SKILL,
-    t => t.languages >= 2,
+    atLeast('languages', 2),
   ),
 
   // Racing
@@ -371,7 +388,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'flag',
     50,
     BadgeType.RACE,
-    t => t.racesCompleted >= 1,
+    atLeast('racesCompleted', 1),
   ),
   count(
     'race_10_finishes',
@@ -380,7 +397,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'flag',
     150,
     BadgeType.RACE,
-    t => t.racesCompleted >= 10,
+    atLeast('racesCompleted', 10),
   ),
   count(
     'race_50_finishes',
@@ -389,7 +406,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'medal',
     400,
     BadgeType.RACE,
-    t => t.racesCompleted >= 50,
+    atLeast('racesCompleted', 50),
   ),
   count(
     'race_100_finishes',
@@ -398,7 +415,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'crown',
     750,
     BadgeType.RACE,
-    t => t.racesCompleted >= 100,
+    atLeast('racesCompleted', 100),
   ),
   count(
     'race_first_win',
@@ -407,7 +424,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'trophy',
     100,
     BadgeType.RACE,
-    t => t.raceWins >= 1,
+    atLeast('raceWins', 1),
   ),
   count(
     'race_5_wins',
@@ -416,7 +433,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'crown',
     300,
     BadgeType.RACE,
-    t => t.raceWins >= 5,
+    atLeast('raceWins', 5),
   ),
   count(
     'race_25_wins',
@@ -425,7 +442,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'crown',
     600,
     BadgeType.RACE,
-    t => t.raceWins >= 25,
+    atLeast('raceWins', 25),
   ),
   count(
     'race_10_podiums',
@@ -434,7 +451,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'award',
     200,
     BadgeType.RACE,
-    t => t.podiums >= 10,
+    atLeast('podiums', 10),
   ),
   count(
     'race_100_wpm',
@@ -443,7 +460,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'zap',
     250,
     BadgeType.RACE,
-    t => t.bestRaceWpm >= 100,
+    atLeast('bestRaceWpm', 100),
   ),
 
   // Friends
@@ -454,7 +471,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'users',
     50,
     BadgeType.SOCIAL,
-    t => t.friends >= 1,
+    atLeast('friends', 1),
   ),
   count(
     'friends_10',
@@ -463,7 +480,7 @@ export const BADGE_DEFINITIONS: Definition[] = [
     'users',
     200,
     BadgeType.SOCIAL,
-    t => t.friends >= 10,
+    atLeast('friends', 10),
   ),
 ];
 

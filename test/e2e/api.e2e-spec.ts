@@ -847,6 +847,139 @@ describe('Hudson API (e2e)', () => {
     });
   });
 
+  describe('daily challenge, badge progress and improvement', () => {
+    const today = async (token?: string) => {
+      const req = ctx.http().get('/api/daily/today?language=english');
+      if (token) req.set(bearer(token));
+      return (await req.expect(200)).body.data;
+    };
+    const daily = (
+      d: { id: string; words: number },
+      overrides: Record<string, unknown> = {},
+    ) =>
+      practiceResult({
+        kind: 'daily',
+        dailyId: d.id,
+        mode: 'WORDS',
+        submode: d.words,
+        duration: 20_000,
+        ...overrides,
+      });
+
+    it("ranks each typist's first attempt at today's text", async () => {
+      const a = await ctx.user({ name: 'Alpha' });
+      const b = await ctx.user({ name: 'Bravo' });
+      const [first, again] = await Promise.all([today(), today()]);
+      expect(again.id).toBe(first.id); // one challenge per day, even at once
+      expect(first.words).toBe(30);
+
+      const post = (token: string, body: Record<string, unknown>) =>
+        ctx.http().post('/api/result').set(bearer(token)).send(body);
+      await post(a.token, daily(first, { wpm: 60 })).expect(201);
+      await post(a.token, daily(first, { wpm: 99 })).expect(201); // retry
+      await post(b.token, daily(first, { wpm: 70 })).expect(201);
+
+      const board = (
+        await ctx.http().get(`/api/daily/${first.id}/board`).expect(200)
+      ).body.data;
+      expect(board.map(e => [e.rank, e.displayName, e.wpm])).toEqual([
+        [1, 'Bravo', 70],
+        [2, 'Alpha', 60],
+      ]);
+      const mine = await today(a.token);
+      expect(mine.me).toMatchObject({ attempts: 2, rank: 2, wpm: 60 });
+      expect(mine.entrants).toBe(2);
+
+      // Daily runs don't count on the regular boards.
+      const regular = (
+        await ctx
+          .http()
+          .get('/api/result/leaderboard?mode=WORDS&submode=30&language=english')
+      ).body.data;
+      expect(regular).toEqual([]);
+
+      // Wrong length, or no challenge: rejected.
+      await post(a.token, daily(first, { submode: 25 })).expect(400);
+      await post(a.token, daily({ ...first, id: undefined })).expect(400);
+    });
+
+    it('shows how close you are to each badge', async () => {
+      const user = await ctx.user();
+      for (let i = 0; i < 3; i++) {
+        await ctx
+          .http()
+          .post('/api/result')
+          .set(bearer(user.token))
+          .send(practiceResult({ wpm: 45 }))
+          .expect(201);
+      }
+      const progress = (
+        await ctx
+          .http()
+          .get('/api/user/me/badge-progress')
+          .set(bearer(user.token))
+          .expect(200)
+      ).body.data;
+      expect(progress.practice_10_tests).toEqual({
+        current: 3,
+        target: 10,
+        metric: 'tests',
+        earned: false,
+      });
+      expect(progress.practice_40_wpm).toMatchObject({ earned: true });
+      expect(progress.practice_50_wpm).toEqual({
+        current: 45,
+        target: 50,
+        metric: 'bestWpm',
+        earned: false,
+      });
+    });
+
+    it('compares keys in your first and latest tests', async () => {
+      const user = await ctx.user();
+      const early = await ctx.http().get('/api/dashboard/me/improvement');
+      expect(early.status).toBe(401);
+      for (let i = 0; i < 9; i++) {
+        // e: slow and sloppy at first, quick and clean later.
+        const late = i >= 6;
+        await ctx
+          .http()
+          .post('/api/result')
+          .set(bearer(user.token))
+          .send(
+            practiceResult({
+              keyStats: {
+                e: late ? [40, 1, 4000, 39] : [40, 8, 8000, 32],
+                q: [2, 0, 400, 2],
+              },
+            }),
+          )
+          .expect(201);
+      }
+      const result = (
+        await ctx
+          .http()
+          .get('/api/dashboard/me/improvement')
+          .set(bearer(user.token))
+          .expect(200)
+      ).body.data;
+      expect(result).toMatchObject({
+        language: 'english',
+        tests: 9,
+        window: 3,
+      });
+      const e = result.keys.find((k: { key: string }) => k.key === 'e');
+      expect(e.before).toEqual({ latency: 250, errorRate: 20 });
+      expect(e.after.latency).toBeLessThan(110);
+      expect(e.latencyChange).toBeLessThan(-140);
+      expect(e.errorChange).toBeLessThan(-15);
+      // Too few presses of q to say anything.
+      expect(result.keys.some((k: { key: string }) => k.key === 'q')).toBe(
+        false,
+      );
+    });
+  });
+
   describe('stats, bests and live notifications', () => {
     it('serves public site stats with a podium', async () => {
       const fast = await ctx.user({ name: 'Fast' });

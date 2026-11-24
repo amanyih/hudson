@@ -1,3 +1,4 @@
+import { LANGUAGES } from '../shared/types/types.config';
 import { Controller, Get, Param, Query } from '@nestjs/common';
 import { User } from '@prisma/client';
 import { GetUser } from '../auth/decorator/get-user.decorator';
@@ -25,6 +26,15 @@ export class DashboardController {
   @Get('me/history')
   myHistory(@Query() q: HistoryQueryDto, @GetUser() user: User) {
     return this.dashboard.history(user.id, q);
+  }
+
+  /** Per-key change since your first tests (?language= to pick one). */
+  @Get('me/improvement')
+  improvement(@Query('language') language: string, @GetUser() user: User) {
+    return this.dashboard.improvement(
+      user.id,
+      LANGUAGES.includes(language) ? language : undefined,
+    );
   }
 
   @Get('me/races')

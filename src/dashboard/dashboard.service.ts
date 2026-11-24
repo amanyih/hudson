@@ -6,6 +6,7 @@ import { currentStreak } from '../stats/lesson.service';
 import { rankWeakness } from '../stats/weakness';
 import { normalizeUsername } from '../user/username';
 import { RANKED_WHERE, rankedResult } from '../result/ranked';
+import { compareKeys, MIN_TESTS, windowSize } from './improvement';
 import {
   DashboardQueryDto,
   HistoryQueryDto,
@@ -354,6 +355,89 @@ export class DashboardService {
         })),
       calendar: full.calendar,
       races: full.races,
+    };
+  }
+
+  /**
+   * Per-key change between the user's first tests and their latest ones in
+   * one language (their most-typed one by default). Null until there's
+   * enough history to compare.
+   */
+  async improvement(userId: string, language?: string) {
+    const lang =
+      language ??
+      (
+        await this.prisma.$queryRaw<{ testLanguage: string }[]>`
+          SELECT r."testLanguage" FROM "Result" r
+          WHERE r."userId" = ${userId} AND r."keyStats" IS NOT NULL
+          GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1
+        `
+      )[0]?.testLanguage;
+    if (!lang) return null;
+    const where = Prisma.sql`r."userId" = ${userId} AND r."testLanguage" = ${lang}
+      AND r."keyStats" IS NOT NULL AND NOT r."flagged"`;
+    const [{ total }] = await this.prisma.$queryRaw<{ total: bigint }[]>`
+      SELECT COUNT(*) AS "total" FROM "Result" r WHERE ${where}
+    `;
+    const tests = Number(total);
+    if (tests < MIN_TESTS) {
+      return { language: lang, tests, needed: MIN_TESTS, keys: [] };
+    }
+    const size = windowSize(tests);
+    const rows = await this.prisma.$queryRaw<
+      {
+        win: 'before' | 'after';
+        key: string;
+        attempts: number;
+        misses: number;
+        latencySum: number;
+        latencyCount: number;
+      }[]
+    >`
+      WITH ordered AS (
+        SELECT r."keyStats",
+          ROW_NUMBER() OVER (ORDER BY r."createdAt" ASC) AS "first",
+          ROW_NUMBER() OVER (ORDER BY r."createdAt" DESC) AS "last"
+        FROM "Result" r WHERE ${where}
+      ), windows AS (
+        SELECT "keyStats",
+          CASE WHEN "first" <= ${size} THEN 'before'
+               WHEN "last" <= ${size} THEN 'after' END AS "win"
+        FROM ordered
+      )
+      SELECT w."win", k.key,
+        SUM((k.value->>0)::float)::float AS "attempts",
+        SUM((k.value->>1)::float)::float AS "misses",
+        SUM((k.value->>2)::float)::float AS "latencySum",
+        SUM((k.value->>3)::float)::float AS "latencyCount"
+      FROM windows w, jsonb_each(w."keyStats") k
+      WHERE w."win" IS NOT NULL AND jsonb_typeof(k.value) = 'array'
+      GROUP BY 1, 2
+    `;
+    const [speeds] = await this.prisma.$queryRaw<
+      { before: number | null; after: number | null }[]
+    >`
+      WITH ordered AS (
+        SELECT r."wpm", r."kind",
+          ROW_NUMBER() OVER (ORDER BY r."createdAt" ASC) AS "first",
+          ROW_NUMBER() OVER (ORDER BY r."createdAt" DESC) AS "last"
+        FROM "Result" r WHERE ${where}
+      )
+      SELECT AVG("wpm") FILTER (WHERE "first" <= ${size}) AS "before",
+        AVG("wpm") FILTER (WHERE "last" <= ${size}) AS "after"
+      FROM ordered
+    `;
+    const window = (name: 'before' | 'after') =>
+      new Map(rows.filter(r => r.win === name).map(r => [r.key, r]));
+    return {
+      language: lang,
+      tests,
+      window: size,
+      wpm: {
+        before: speeds?.before === null ? null : Math.round(speeds.before),
+        after: speeds?.after === null ? null : Math.round(speeds.after),
+      },
+      keys: compareKeys(window('before'), window('after')),
     };
   }
 

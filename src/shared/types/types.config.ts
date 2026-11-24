@@ -50,6 +50,7 @@ export const PRACTICE_KINDS = [
   'drill',
   'lesson',
   'text',
+  'daily',
 ] as const;
 export type PracticeKind = (typeof PRACTICE_KINDS)[number];
 /** Kinds that count toward personal bests and the leaderboard. */

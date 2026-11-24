@@ -19,6 +19,7 @@ import { InviteSearchDto } from './dto/search-user.dto';
 import { UpdateUsernameDto, UsernameQueryDto } from './dto/username.dto';
 import { GuestMergeService } from './guest-merge.service';
 import { UserService } from './user.service';
+import { ProgressService } from '../progress/progress.service';
 
 @Controller('user')
 export class UserController {
@@ -26,7 +27,14 @@ export class UserController {
     private readonly userService: UserService,
     private readonly auth: AuthService,
     private readonly guestMerge: GuestMergeService,
+    private readonly progress: ProgressService,
   ) {}
+
+  /** Per badge: how far along you are ({ current, target, earned }). */
+  @Get('me/badge-progress')
+  badgeProgress(@GetUser() user: User) {
+    return this.progress.badgeProgress(user.id);
+  }
 
   @Get('me')
   me(@GetUser() user: User) {

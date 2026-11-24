@@ -1,6 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { Badge, NotificationType, Prisma } from '@prisma/client';
-import { BADGE_DEFINITIONS, Totals } from '../badge/badge.definitions';
+import {
+  BADGE_DEFINITIONS,
+  earned,
+  progressToward,
+  Totals,
+} from '../badge/badge.definitions';
 import { PrismaService } from '../prisma/prisma.service';
 import { rankedResult } from '../result/ranked';
 
@@ -30,7 +35,7 @@ export class ProgressService {
   async refreshWithin(tx: Tx, userId: string): Promise<Badge[]> {
     const totals = await this.totals(tx, userId);
 
-    const earnedKeys = BADGE_DEFINITIONS.filter(b => b.rule(totals)).map(
+    const earnedKeys = BADGE_DEFINITIONS.filter(b => earned(b, totals)).map(
       b => b.key,
     );
     const badges = earnedKeys.length
@@ -99,6 +104,21 @@ export class ProgressService {
     }
 
     return newBadges;
+  }
+
+  /** How close the user is to each badge they don't have yet. */
+  async badgeProgress(userId: string) {
+    const totals = await this.totals(this.prisma, userId);
+    return Object.fromEntries(
+      BADGE_DEFINITIONS.map(b => [
+        b.key,
+        {
+          ...progressToward(b, totals),
+          metric: b.goal.metric,
+          earned: earned(b, totals),
+        },
+      ]),
+    );
   }
 
   private async totals(tx: Tx, userId: string): Promise<Totals> {
