@@ -1,22 +1,7 @@
 import { io } from 'socket.io-client';
 import { bearer, createTestContext, TestContext } from './helpers';
 import { LANGUAGES } from '../../src/shared/types/types.config';
-
-const practiceResult = (overrides: Record<string, unknown> = {}) => ({
-  wpm: 60,
-  rawWpm: 64,
-  accuracy: 96,
-  charactersTotal: 150,
-  mode: 'TIME',
-  submode: 30,
-  punctuation: false,
-  numbers: false,
-  testLanguage: 'english',
-  keySpacing: [120, 130],
-  keyDuration: [],
-  duration: 30_000,
-  ...overrides,
-});
+import { practiceResult } from '../fixtures/practice-result';
 
 describe('Hudson API (e2e)', () => {
   let ctx: TestContext;
@@ -201,52 +186,36 @@ describe('Hudson API (e2e)', () => {
       expect(await ctx.prisma.result.count()).toBe(1);
     });
 
-    it('stores detailed metrics and defaults them for older clients', async () => {
+    it('stores detailed metrics', async () => {
       const user = await ctx.user();
+      const body = practiceResult({ consistency: 81.5, burst: 140 });
       const detailed = (
         await ctx
           .http()
           .post('/api/result')
           .set(bearer(user.token))
-          .send(
-            practiceResult({
-              consistency: 81.5,
-              burst: 140,
-              charStats: {
-                correct: 120,
-                incorrect: 2,
-                corrected: 3,
-                keystrokes: 125,
-              },
-              wpmSeries: [40, 52, 60],
-              rawSeries: [44, 60, 66],
-              errorSeries: [0, 1, 0],
-            }),
-          )
+          .send(body)
           .expect(201)
       ).body.data;
       expect(detailed).toMatchObject({
         consistency: 81.5,
         burst: 140,
-        charStats: { correct: 120, corrected: 3 },
-        errorSeries: [0, 1, 0],
+        charStats: body.charStats,
+        errorSeries: body.errorSeries,
+        flagged: false,
       });
+    });
 
+    it('requires the character counts the speeds are checked against', async () => {
+      const user = await ctx.user();
       const legacy: Record<string, unknown> = practiceResult();
-      delete legacy.keyDuration;
-      const plain = (
-        await ctx
-          .http()
-          .post('/api/result')
-          .set(bearer(user.token))
-          .send(legacy)
-          .expect(201)
-      ).body.data;
-      expect(plain).toMatchObject({
-        consistency: 0,
-        wpmSeries: [],
-        charStats: null,
-      });
+      delete legacy.charStats;
+      await ctx
+        .http()
+        .post('/api/result')
+        .set(bearer(user.token))
+        .send(legacy)
+        .expect(400);
     });
 
     it('accepts custom lengths, up to an hour', async () => {
@@ -290,7 +259,7 @@ describe('Hudson API (e2e)', () => {
           .http()
           .post('/api/result')
           .set(bearer(user.token))
-          .send(practiceResult(bad))
+          .send({ ...practiceResult(), ...bad })
           .expect(400);
       }
     });
@@ -388,6 +357,106 @@ describe('Hudson API (e2e)', () => {
           .set(bearer(b.token))
       ).body.data;
       expect(mine.me).toMatchObject({ rank: 2, wpm: 70 });
+    });
+  });
+
+  describe('result integrity', () => {
+    const board = async () =>
+      (
+        await ctx
+          .http()
+          .get('/api/result/leaderboard?mode=TIME&submode=30&language=english')
+      ).body.data.map((e: { wpm: number }) => e.wpm);
+
+    it('rejects results whose numbers do not add up', async () => {
+      const user = await ctx.user();
+      const honest = practiceResult({ wpm: 60 });
+      for (const forged of [
+        { ...honest, wpm: 140 },
+        { ...honest, accuracy: 100 },
+        { ...honest, keySpacing: [100, 100] },
+      ]) {
+        const res = await ctx
+          .http()
+          .post('/api/result')
+          .set(bearer(user.token))
+          .send(forged)
+          .expect(400);
+        expect(JSON.stringify(res.body)).toContain('implausible');
+      }
+      expect(await ctx.prisma.result.count()).toBe(0);
+    });
+
+    it('keeps scripted-looking results for their owner but never ranks them', async () => {
+      const user = await ctx.user();
+      const saved = (
+        await ctx
+          .http()
+          .post('/api/result')
+          .set(bearer(user.token))
+          .send(practiceResult({ wpm: 180, rhythm: 'robot' }))
+          .expect(201)
+      ).body.data;
+      expect(saved).toMatchObject({
+        flagged: true,
+        flagReason: 'mechanical rhythm',
+      });
+      expect(await board()).toEqual([]);
+      const bests = (
+        await ctx.http().get('/api/result/me/bests').set(bearer(user.token))
+      ).body.data;
+      expect(bests).toEqual([]);
+    });
+
+    it('only ranks verified accounts', async () => {
+      const unverified = await ctx.user({ emailVerified: false });
+      const verified = await ctx.user();
+      for (const [user, wpm] of [
+        [unverified, 90],
+        [verified, 60],
+      ] as const) {
+        await ctx
+          .http()
+          .post('/api/result')
+          .set(bearer(user.token))
+          .send(practiceResult({ wpm }))
+          .expect(201);
+      }
+      expect(await board()).toEqual([60]);
+    });
+
+    it('limits how many results one user saves per minute', async () => {
+      const previous = process.env.RESULT_RATE_LIMIT_PER_MINUTE;
+      process.env.RESULT_RATE_LIMIT_PER_MINUTE = '3';
+      try {
+        const user = await ctx.user();
+        const other = await ctx.user();
+        for (let i = 0; i < 3; i++) {
+          await ctx
+            .http()
+            .post('/api/result')
+            .set(bearer(user.token))
+            .send(practiceResult())
+            .expect(201);
+        }
+        await ctx
+          .http()
+          .post('/api/result')
+          .set(bearer(user.token))
+          .send(practiceResult())
+          .expect(429);
+        // Someone else (e.g. on the same network) is unaffected.
+        await ctx
+          .http()
+          .post('/api/result')
+          .set(bearer(other.token))
+          .send(practiceResult())
+          .expect(201);
+      } finally {
+        if (previous === undefined)
+          delete process.env.RESULT_RATE_LIMIT_PER_MINUTE;
+        else process.env.RESULT_RATE_LIMIT_PER_MINUTE = previous;
+      }
     });
   });
 
@@ -658,16 +727,19 @@ describe('Hudson API (e2e)', () => {
     it('serves public site stats with a podium', async () => {
       const fast = await ctx.user({ name: 'Fast' });
       const slow = await ctx.user({ name: 'Slow' });
+      let characters = 0;
       for (const [user, wpm] of [
         [fast, 120],
         [fast, 90],
         [slow, 40],
       ] as const) {
+        const body = practiceResult({ wpm, accuracy: 96 });
+        characters += body.charactersTotal;
         await ctx
           .http()
           .post('/api/result')
           .set(bearer(user.token))
-          .send(practiceResult({ wpm, rawWpm: wpm }))
+          .send(body)
           .expect(201);
       }
       const stats = (await ctx.http().get('/api/stats/public').expect(200)).body
@@ -684,7 +756,7 @@ describe('Hudson API (e2e)', () => {
       // Live landing metrics.
       expect(stats).toMatchObject({
         testsToday: 3,
-        wordsTyped: 90, // 3 × 150 characters ÷ 5
+        wordsTyped: Math.round(characters / 5),
         fastestToday: { displayName: 'Fast', wpm: 120 },
         avgAccuracyToday: 96,
         languages: LANGUAGES.length,

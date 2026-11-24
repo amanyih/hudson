@@ -3,6 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { RaceStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { RaceService } from '../race/race.service';
+import { publicTypist, rankedResult } from '../result/ranked';
 
 export type PublicStats = {
   racers: number;
@@ -70,6 +71,7 @@ export class StatsService {
           FROM "Result" r
           JOIN "User" u ON u."id" = r."userId"
           LEFT JOIN "UserData" ud ON ud."userId" = r."userId"
+          WHERE ${rankedResult()} AND ${publicTypist()}
           ORDER BY r."userId", r."wpm" DESC
         ) best
         ORDER BY best."wpm" DESC
@@ -91,7 +93,7 @@ export class StatsService {
           FROM "Result" r
           JOIN "User" u ON u."id" = r."userId"
           LEFT JOIN "UserData" ud ON ud."userId" = r."userId"
-          WHERE r."createdAt" >= ${since}
+          WHERE r."createdAt" >= ${since} AND ${rankedResult()} AND ${publicTypist()}
           ORDER BY r."wpm" DESC LIMIT 1
         `,
         this.prisma.$queryRaw<{ hour: number; tests: bigint }[]>`
@@ -115,7 +117,7 @@ export class StatsService {
           FROM "Result" r
           JOIN "User" u ON u."id" = r."userId"
           JOIN "UserData" ud ON ud."userId" = r."userId"
-          WHERE r."wpm" >= ud."personalBest"
+          WHERE r."wpm" >= ud."personalBest" AND ${rankedResult()} AND ${publicTypist()}
           ORDER BY r."createdAt" DESC LIMIT 5
         `,
         this.prisma.$queryRaw<{ chars: bigint | null; languages: bigint }[]>`

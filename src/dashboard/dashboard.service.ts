@@ -5,6 +5,7 @@ import { longestStreak } from '../progress/progress.service';
 import { currentStreak } from '../stats/lesson.service';
 import { rankWeakness } from '../stats/weakness';
 import { normalizeUsername } from '../user/username';
+import { RANKED_WHERE, rankedResult } from '../result/ranked';
 import {
   DashboardQueryDto,
   HistoryQueryDto,
@@ -59,7 +60,7 @@ export class DashboardService {
     const where = [Prisma.sql`r."userId" = ${userId}`];
     if (q.language) where.push(Prisma.sql`r."testLanguage" = ${q.language}`);
     if (q.kind === 'ranked') {
-      where.push(Prisma.sql`r."kind" IN ('free', 'adaptive')`);
+      where.push(rankedResult());
     } else if (q.kind) {
       where.push(Prisma.sql`r."kind" = ${q.kind}`);
     }
@@ -83,7 +84,7 @@ export class DashboardService {
       SELECT
         COUNT(*) FILTER (WHERE ${inRange}) AS "tests",
         AVG(r."wpm") FILTER (WHERE ${inRange}) AS "avgWpm",
-        MAX(r."wpm") FILTER (WHERE ${inRange} AND r."kind" IN ('free', 'adaptive')) AS "bestWpm",
+        MAX(r."wpm") FILTER (WHERE ${inRange} AND ${rankedResult()}) AS "bestWpm",
         AVG(r."rawWpm") FILTER (WHERE ${inRange}) AS "avgRaw",
         AVG(r."accuracy") FILTER (WHERE ${inRange}) AS "avgAccuracy",
         AVG(r."consistency") FILTER (WHERE ${inRange} AND r."consistency" > 0) AS "avgConsistency",
@@ -94,7 +95,7 @@ export class DashboardService {
         AVG(r."wpm") FILTER (WHERE r."createdAt" >= now() - interval '7 days') AS "avg7",
         AVG(r."wpm") FILTER (WHERE r."createdAt" >= now() - interval '30 days') AS "avg30",
         AVG(r."wpm") AS "avgAll",
-        MAX(r."wpm") FILTER (WHERE r."kind" IN ('free', 'adaptive')) AS "bestAll"
+        MAX(r."wpm") FILTER (WHERE ${rankedResult()}) AS "bestAll"
       FROM "Result" r WHERE ${base}
     `;
 
@@ -326,7 +327,7 @@ export class DashboardService {
       SELECT DISTINCT ON (r."mode", r."submode", r."testLanguage")
         r."mode", r."submode", r."testLanguage", r."wpm", r."accuracy", r."createdAt"
       FROM "Result" r
-      WHERE r."userId" = ${userId} AND r."kind" IN ('free', 'adaptive')
+      WHERE r."userId" = ${userId} AND ${rankedResult()}
       ORDER BY r."mode", r."submode", r."testLanguage", r."wpm" DESC, r."createdAt" ASC
     `;
     const k = full.kpis;
@@ -360,7 +361,7 @@ export class DashboardService {
   async history(userId: string, q: HistoryQueryDto) {
     const where: Prisma.ResultWhereInput = { userId };
     if (q.language) where.testLanguage = q.language;
-    if (q.kind === 'ranked') where.kind = { in: ['free', 'adaptive'] };
+    if (q.kind === 'ranked') Object.assign(where, RANKED_WHERE);
     else if (q.kind) where.kind = q.kind;
     if (q.mode) where.mode = q.mode;
     if (q.submode) where.submode = q.submode;
@@ -395,6 +396,7 @@ export class DashboardService {
           punctuation: true,
           numbers: true,
           duration: true,
+          flagged: true,
           createdAt: true,
         },
       }),

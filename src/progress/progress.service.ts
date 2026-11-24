@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Badge, NotificationType, Prisma } from '@prisma/client';
 import { BADGE_DEFINITIONS, Totals } from '../badge/badge.definitions';
 import { PrismaService } from '../prisma/prisma.service';
+import { rankedResult } from '../result/ranked';
 
 type Tx = Prisma.TransactionClient;
 
@@ -123,8 +124,8 @@ export class ProgressService {
       >`
         SELECT
           COUNT(*) AS "tests",
-          MAX("wpm") FILTER (WHERE "kind" IN ('free', 'adaptive')) AS "bestWpm",
-          MAX("burst") FILTER (WHERE "kind" IN ('free', 'adaptive')) AS "bestBurst",
+          MAX("wpm") FILTER (WHERE ${rankedResult('')}) AS "bestWpm",
+          MAX("burst") FILTER (WHERE ${rankedResult('')}) AS "bestBurst",
           SUM("duration") AS "timeSpentMs",
           COUNT(*) FILTER (WHERE "accuracy" >= 95) AS "accurate95",
           COUNT(*) FILTER (WHERE "accuracy" >= 98) AS "accurate98",
@@ -137,11 +138,11 @@ export class ProgressService {
           COUNT(*) FILTER (WHERE "numbers") AS "numberTests",
           COUNT(*) FILTER (WHERE "testLanguage" = 'amharic') AS "amharicTests",
           COUNT(DISTINCT "testLanguage") AS "languages"
-        FROM "Result" WHERE "userId" = ${userId}
+        FROM "Result" WHERE "userId" = ${userId} AND NOT "flagged"
       `,
       tx.$queryRaw<{ day: Date }[]>`
         SELECT DISTINCT DATE("createdAt") AS "day"
-        FROM "Result" WHERE "userId" = ${userId}
+        FROM "Result" WHERE "userId" = ${userId} AND NOT "flagged"
         ORDER BY "day"
       `,
       tx.$queryRaw<

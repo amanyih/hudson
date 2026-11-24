@@ -135,6 +135,10 @@ model Result {
   attemptId       String?  @unique
   /// Shared by its owner: anyone with /result/:id can see it.
   shared          Boolean  @default(false)
+  /// Passed the consistency checks but typed like a script (see
+  /// result-plausibility.ts): kept for its owner, never ranked.
+  flagged         Boolean  @default(false)
+  flagReason      String?
   userId          String
   createdAt       DateTime @default(now())
 
@@ -241,6 +245,9 @@ model RaceResult {
   score          Float   @default(0)
   /// Wrong keystrokes made during the race.
   mistakes       Int     @default(0)
+  /// Server-observed progress: [ms since start, caret position] pairs,
+  /// flattened. Finishers only.
+  timeline       Int[]   @default([])
   rank           Int
   isWinner       Boolean @default(false)
 

@@ -8,10 +8,15 @@ import {
   ParseUUIDPipe,
   Post,
   Query,
+  UseGuards,
 } from '@nestjs/common';
 import { User } from '@prisma/client';
 import { GetUser } from '../auth/decorator/get-user.decorator';
 import { Public } from '../auth/decorator/public.decorator';
+import {
+  UserRateLimit,
+  UserRateLimitGuard,
+} from '../auth/guard/user-rate-limit.guard';
 import { PaginationDto } from '../shared/types/pagination.dto';
 import { CreateResultDto } from './dto/create-result.dto';
 import { LeaderboardQueryDto } from './dto/leaderboard-query.dto';
@@ -21,7 +26,14 @@ import { ResultService } from './result.service';
 export class ResultController {
   constructor(private readonly resultService: ResultService) {}
 
+  /** The shortest test is 5 s; nobody honestly finishes 20 a minute. */
   @Post()
+  @UseGuards(UserRateLimitGuard)
+  @UserRateLimit({
+    name: 'results',
+    env: 'RESULT_RATE_LIMIT_PER_MINUTE',
+    perMinute: 20,
+  })
   create(@Body() createResultDto: CreateResultDto, @GetUser() user: User) {
     // Guests save a result only to share it; it moves to their account if
     // they sign up.

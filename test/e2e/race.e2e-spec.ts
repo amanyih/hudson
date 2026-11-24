@@ -603,6 +603,36 @@ describe('Races (e2e)', () => {
     );
   });
 
+  it('keeps what the server saw: a timeline, and corrections as a mistake floor', async () => {
+    const { race, hostSocket, guestSocket } = await lobby();
+    const running = await startAndRun(hostSocket, guestSocket, race.id);
+    // Two steps back (backspaces) the client then "forgets" to report.
+    for (const position of [4, 8, 6, 12, 10, 16]) {
+      await emit(hostSocket, 'race:progress', { raceId: race.id, position });
+      await new Promise(r => setTimeout(r, 260));
+    }
+    await emit(hostSocket, 'race:finish', {
+      raceId: race.id,
+      typedText: running.text,
+      mistakes: 0,
+    });
+    const saved = await ctx.prisma.raceResult.findFirstOrThrow({
+      where: { raceId: race.id, completionTime: { not: null } },
+    });
+    expect(saved.mistakes).toBe(2);
+    // Six samples plus the finish, as [ms, position] pairs.
+    expect(saved.timeline).toHaveLength(14);
+    expect(saved.timeline.filter((_, i) => i % 2 === 1)).toEqual([
+      4,
+      8,
+      6,
+      12,
+      10,
+      16,
+      Array.from(running.text).length,
+    ]);
+  });
+
   it('ends at the deadline even if nobody finishes', async () => {
     const { race, hostSocket, guestSocket } = await lobby();
     await startAndRun(hostSocket, guestSocket, race.id);

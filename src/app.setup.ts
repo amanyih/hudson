@@ -18,6 +18,9 @@ export function configureApp(app: INestApplication) {
     );
   }
   app.use(helmet());
+  // An hour-long test carries ~20k key timings (several hundred KB of JSON);
+  // the default 100 KB limit would reject it.
+  (app as NestExpressApplication).useBodyParser('json', { limit: '1mb' });
 
   app.enableCors({ origin: envConfig.corsOrigins, credentials: true });
   app.setGlobalPrefix('api');

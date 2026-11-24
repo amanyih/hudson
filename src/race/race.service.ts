@@ -29,6 +29,7 @@ import {
 } from './dto/create-race.dto';
 import { generateRaceName } from './race-name';
 import { rankFinishers, scoreFinish, WinRuleId } from './race-scoring';
+import { ProgressTrack } from './progress-track';
 import { GrowthService, NEW_RACER_MS } from '../growth/growth.service';
 import { RACE_TEMPLATES } from './race-templates';
 import { RaceTextService } from './race-text.service';
@@ -142,6 +143,8 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
 
   /** Live typing position per race and user (not persisted). */
   private progress = new Map<string, Map<string, number>>();
+  /** What the server saw of each racer's typing (timeline, corrections). */
+  private tracks = new Map<string, Map<string, ProgressTrack>>();
   private live = new Map<
     string,
     { length: number; startTime: Date; racers: Set<string> }
@@ -706,7 +709,16 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
   async reportProgress(raceId: string, userId: string, position: number) {
     const race = await this.liveRace(raceId);
     if (!race || !race.racers.has(userId)) return;
-    const clamped = Math.min(position, race.length);
+    const elapsed = Date.now() - race.startTime.getTime();
+    // Can't be ahead of the speed cap; going back is a correction.
+    const clamped = Math.min(
+      this.trackFor(raceId, userId).report(
+        position,
+        elapsed,
+        this.raceConfig.maxWpm,
+      ),
+      race.length,
+    );
     this.progressFor(raceId).set(userId, clamped);
     const wpm = this.liveWpm(clamped, race.startTime);
     this.events.emit('progress', raceId, userId, clamped, wpm);
@@ -764,7 +776,11 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
     if (raw > this.raceConfig.maxWpm) {
       throw new BadRequestException('Result rejected as implausible');
     }
-    const result = scoreFinish(target, typed, mistakes, completionTime);
+    // The server saw at least this many corrections, whatever the client says.
+    const track = this.trackFor(raceId, userId);
+    const made = Math.max(mistakes, track.corrections);
+    track.finish(target.length, completionTime);
+    const result = scoreFinish(target, typed, made, completionTime);
 
     try {
       await this.prisma.raceResult.create({
@@ -776,7 +792,8 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
           wpm: result.wpm,
           accuracy: result.accuracy,
           score: result.score,
-          mistakes,
+          mistakes: made,
+          timeline: track.timeline,
           rank: 0,
         },
       });
@@ -955,6 +972,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
   private forget(raceId: string) {
     this.clearTimers(raceId);
     this.progress.delete(raceId);
+    this.tracks.delete(raceId);
     this.live.delete(raceId);
   }
 
@@ -1179,6 +1197,20 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       this.progress.set(raceId, map);
     }
     return map;
+  }
+
+  private trackFor(raceId: string, userId: string) {
+    let racers = this.tracks.get(raceId);
+    if (!racers) {
+      racers = new Map();
+      this.tracks.set(raceId, racers);
+    }
+    let track = racers.get(userId);
+    if (!track) {
+      track = new ProgressTrack();
+      racers.set(userId, track);
+    }
+    return track;
   }
 
   private liveWpm(position: number, startTime: Date, elapsedMs?: number) {
