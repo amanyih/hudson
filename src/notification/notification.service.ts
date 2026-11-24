@@ -69,6 +69,15 @@ export class NotificationService {
     });
   }
 
+  /** Removes one of the user's notifications. */
+  async dismiss(id: string, userId: string) {
+    const { count } = await this.prisma.notification.deleteMany({
+      where: { id, userId },
+    });
+    if (count) this.ping([userId]);
+    return { dismissed: count > 0 };
+  }
+
   markAllRead(userId: string) {
     return this.prisma.notification.updateMany({
       where: {

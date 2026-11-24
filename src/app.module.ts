@@ -27,6 +27,7 @@ import { StatsModule } from './stats/stats.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { HealthController } from './health/health.controller';
 import { FriendModule } from './friend/friend.module';
+import { NotificationActionsModule } from './notification-actions/notification-actions.module';
 import { GrowthModule } from './growth/growth.module';
 
 @Module({
@@ -57,6 +58,7 @@ import { GrowthModule } from './growth/growth.module';
     DailyModule,
     NotificationModule,
     FriendModule,
+    NotificationActionsModule,
     GrowthModule,
   ],
   controllers: [HealthController],

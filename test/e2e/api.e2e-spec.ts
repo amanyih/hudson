@@ -1073,6 +1073,121 @@ describe('Hudson API (e2e)', () => {
     });
   });
 
+  describe('actionable notifications', () => {
+    const list = async (token: string) =>
+      (await ctx.http().get('/api/notification').set(bearer(token)).expect(200))
+        .body.data as {
+        id: string;
+        kind: string;
+        action?: { type: string; state: string };
+      }[];
+    const act = (token: string, id: string, what: 'accept' | 'decline') =>
+      ctx.http().post(`/api/notification/${id}/${what}`).set(bearer(token));
+    const idOf = async (token: string) =>
+      (await ctx.http().get('/api/user/me').set(bearer(token))).body.data.id;
+
+    it('accepts or declines friend requests from the notification', async () => {
+      const [ann, ben, cat] = await Promise.all([
+        ctx.user(),
+        ctx.user(),
+        ctx.user(),
+      ]);
+      await handle(ann, 'ann_racer');
+      for (const from of [ben, cat]) {
+        await ctx
+          .http()
+          .post('/api/friend/request')
+          .set(bearer(from.token))
+          .send({ username: 'ann_racer' })
+          .expect(201);
+      }
+      const [fromCat, fromBen] = (await list(ann.token)).filter(
+        n => n.kind === 'friend_request',
+      );
+      expect(fromBen.action).toEqual({
+        type: 'friend_request',
+        state: 'pending',
+      });
+
+      // Someone else can't act on Ann's notification.
+      await act(ben.token, fromBen.id, 'accept').expect(404);
+
+      expect(
+        (await act(ann.token, fromBen.id, 'accept').expect(200)).body.data,
+      ).toMatchObject({ state: 'accepted' });
+      await act(ann.token, fromCat.id, 'decline').expect(200);
+      const after = await list(ann.token);
+      expect(after.find(n => n.id === fromBen.id)?.action?.state).toBe(
+        'accepted',
+      );
+      expect(after.find(n => n.id === fromCat.id)?.action?.state).toBe(
+        'declined',
+      );
+      const friends = (
+        await ctx.http().get('/api/friend').set(bearer(ann.token))
+      ).body.data;
+      expect(friends.friends).toHaveLength(1);
+      expect(friends.incoming).toHaveLength(0);
+    });
+
+    it('joins or declines race invites, and dismisses notifications', async () => {
+      const host = await ctx.user();
+      const [joiner, decliner] = await Promise.all([ctx.user(), ctx.user()]);
+      const ids = [await idOf(joiner.token), await idOf(decliner.token)];
+      const race = (
+        await ctx
+          .http()
+          .post('/api/race')
+          .set(bearer(host.token))
+          .send({ template: 'classic', isPublic: false })
+          .expect(201)
+      ).body.data;
+      await ctx
+        .http()
+        .post(`/api/race/${race.id}/invite`)
+        .set(bearer(host.token))
+        .send({ userIds: ids })
+        .expect(201);
+
+      const [joinInvite] = await list(joiner.token);
+      expect(joinInvite.action).toEqual({
+        type: 'race_invite',
+        state: 'pending',
+      });
+      expect(
+        (await act(joiner.token, joinInvite.id, 'accept').expect(200)).body
+          .data,
+      ).toMatchObject({
+        state: 'joined',
+        targetUrl: `/typing/race/${race.id}`,
+      });
+      expect((await list(joiner.token))[0].action.state).toBe('joined');
+
+      const [declineInvite] = await list(decliner.token);
+      await act(decliner.token, declineInvite.id, 'decline').expect(200);
+      expect((await list(decliner.token))[0].action.state).toBe('declined');
+      const stored = await ctx.prisma.race.findUniqueOrThrow({
+        where: { id: race.id },
+      });
+      expect(stored.participants).toContain(ids[0]);
+      expect(stored.invitedUsers).not.toContain(ids[1]);
+
+      // Dismissed notifications are gone; other people's can't be touched.
+      await ctx
+        .http()
+        .delete(`/api/notification/${declineInvite.id}`)
+        .set(bearer(joiner.token))
+        .expect(200)
+        .expect(r => expect(r.body.data.dismissed).toBe(false));
+      await ctx
+        .http()
+        .delete(`/api/notification/${declineInvite.id}`)
+        .set(bearer(decliner.token))
+        .expect(200);
+      expect(await list(decliner.token)).toHaveLength(0);
+    });
+  });
+
   describe('stats, bests and live notifications', () => {
     it('serves public site stats with a podium', async () => {
       const fast = await ctx.user({ name: 'Fast' });

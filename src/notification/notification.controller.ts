@@ -16,17 +16,6 @@ import { NotificationService } from './notification.service';
 export class NotificationController {
   constructor(private readonly notificationService: NotificationService) {}
 
-  @Get()
-  list(
-    @GetUser() user: User,
-    @Query('limit', new DefaultValuePipe(25), ParseIntPipe) limit: number,
-  ) {
-    return this.notificationService.listForUser(
-      user.id,
-      Math.min(Math.max(limit, 1), 100),
-    );
-  }
-
   @Get('unread-count')
   unreadCount(@GetUser() user: User) {
     return this.notificationService.unreadCount(user.id);

@@ -940,6 +940,17 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
     }
   }
 
+  /** Turns down an invitation: you're no longer on the race's invite list. */
+  async declineInvite(raceId: string, userId: string) {
+    const race = await this.prisma.race.findUnique({ where: { id: raceId } });
+    if (!race || !race.invitedUsers.includes(userId)) return;
+    await this.prisma.race.update({
+      where: { id: raceId },
+      data: { invitedUsers: race.invitedUsers.filter(id => id !== userId) },
+    });
+    this.events.emit('state', raceId);
+  }
+
   /** Leaving a race that hasn't started frees the slot (the host stays). */
   async leave(raceId: string, userId: string): Promise<void> {
     const race = await this.findRace(raceId);
