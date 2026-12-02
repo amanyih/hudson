@@ -1,15 +1,21 @@
 import {
   Body,
   Controller,
-  DefaultValuePipe,
   Get,
   Param,
-  ParseIntPipe,
   ParseUUIDPipe,
   Post,
   Query,
 } from '@nestjs/common';
-import { ArrayMaxSize, IsArray, IsString } from 'class-validator';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Min,
+} from 'class-validator';
 import { User } from '@prisma/client';
 import { GetUser } from '../auth/decorator/get-user.decorator';
 import { Public } from '../auth/decorator/public.decorator';
@@ -21,6 +27,18 @@ class MergeStreakDto {
   @ArrayMaxSize(400)
   @IsString({ each: true })
   dates: string[];
+}
+
+/** ?limit (100 by default, at most 1000) and ?scope=friends. */
+class BoardQueryDto {
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  limit: number = 100;
+
+  @IsOptional()
+  @IsIn(['all', 'friends'])
+  scope?: 'all' | 'friends';
 }
 
 const language = (value?: string) =>
@@ -75,13 +93,12 @@ export class DailyController {
   @Get(':id/board')
   board(
     @Param('id', ParseUUIDPipe) id: string,
-    @Query('limit', new DefaultValuePipe(100), ParseIntPipe) limit: number,
-    @Query('scope') scope?: string,
+    @Query() query: BoardQueryDto,
     @GetUser() user?: User,
   ) {
     return this.daily.board(id, {
-      friendsOf: scope === 'friends' && user ? user.id : undefined,
-      limit: Math.min(Math.max(limit, 1), 1000),
+      friendsOf: query.scope === 'friends' && user ? user.id : undefined,
+      limit: Math.min(query.limit, 1000),
     });
   }
 }

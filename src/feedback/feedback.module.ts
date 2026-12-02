@@ -5,6 +5,7 @@ import {
   Headers,
   Injectable,
   Module,
+  NotFoundException,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -105,12 +106,13 @@ export class FeedbackService {
     });
   }
 
-  setStatus(id: string, status: string) {
-    return this.prisma.feedback.update({
+  async setStatus(id: string, status: string) {
+    const { count } = await this.prisma.feedback.updateMany({
       where: { id },
       data: { status },
-      select: { id: true, status: true },
     });
+    if (!count) throw new NotFoundException('Feedback not found');
+    return { id, status };
   }
 }
 
