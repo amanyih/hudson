@@ -11,6 +11,8 @@ export default defineConfig({
         test: {
           name: 'unit',
           include: ['test/unit/**/*.spec.ts'],
+          // Fast unit tests first, then integration (own worker setup).
+          sequence: { groupOrder: 0 },
         },
       },
       {
@@ -18,6 +20,7 @@ export default defineConfig({
         test: {
           name: 'integration',
           include: ['test/integration/**/*.spec.ts'],
+          sequence: { groupOrder: 1 },
           // One Postgres container per run; one database per worker.
           globalSetup: ['test/setup/database.ts'],
           setupFiles: ['test/setup/environment.ts'],
