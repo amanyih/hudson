@@ -147,7 +147,8 @@ export class AuthService {
     for (let attempt = 0; ; attempt++) {
       try {
         const created = await this.provision(payload);
-        if (created.verified && !created.isGuest) {
+        // Badges for an account that arrives verified or with two-factor.
+        if ((created.verified || created.twoFactor) && !created.isGuest) {
           await this.onVerified(created.id);
         }
         return created;
@@ -203,6 +204,7 @@ export class AuthService {
           username,
           betterAuthSubject: subject,
           verified: emailVerified,
+          twoFactor: payload.twoFactorEnabled === true,
           isGuest,
           provider: 'better-auth',
           UserData: { create: { displayName, avatar } },

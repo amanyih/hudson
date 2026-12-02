@@ -1,4 +1,5 @@
-import { rankWeakness } from './weakness';
+import { describe, expect, it } from 'vitest';
+import { rankWeakness } from '../../../src/stats/weakness';
 
 const row = (
   key: string,

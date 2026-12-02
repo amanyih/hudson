@@ -1,5 +1,6 @@
-import { BADGE_DEFINITIONS } from '../badge/badge.definitions';
-import { longestStreak } from './progress.service';
+import { describe, expect, it } from 'vitest';
+import { BADGE_DEFINITIONS } from '../../../src/badge/badge.definitions';
+import { longestStreak } from '../../../src/progress/progress.service';
 
 const d = (s: string) => new Date(`${s}T00:00:00Z`);
 

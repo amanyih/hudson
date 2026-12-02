@@ -15,7 +15,8 @@ module.exports = {
     node: true,
     jest: true,
   },
-  ignorePatterns: ['.eslintrc.js'],
+  // test/e2e: the old Jest suite, removed once fully ported to test/integration.
+  ignorePatterns: ['.eslintrc.js', 'test/e2e/**'],
   rules: {
     '@typescript-eslint/interface-name-prefix': 'off',
     '@typescript-eslint/explicit-function-return-type': 'off',

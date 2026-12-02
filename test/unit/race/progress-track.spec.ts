@@ -1,4 +1,5 @@
-import { ProgressTrack } from './progress-track';
+import { describe, expect, it } from 'vitest';
+import { ProgressTrack } from '../../../src/race/progress-track';
 
 const MAX_WPM = 350; // ≈ 29 characters a second
 

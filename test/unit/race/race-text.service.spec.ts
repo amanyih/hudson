@@ -1,5 +1,6 @@
-import { LANGUAGES } from '../shared/types/types.config';
-import { RaceTextService } from './race-text.service';
+import { describe, expect, it } from 'vitest';
+import { LANGUAGES } from '../../../src/shared/types/types.config';
+import { RaceTextService } from '../../../src/race/race-text.service';
 
 describe('RaceTextService', () => {
   const service = new RaceTextService();

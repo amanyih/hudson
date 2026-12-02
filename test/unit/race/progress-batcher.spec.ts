@@ -1,8 +1,12 @@
-import { ProgressBatcher, ProgressUpdate } from './progress-batcher';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  ProgressBatcher,
+  ProgressUpdate,
+} from '../../../src/race/progress-batcher';
 
 describe('ProgressBatcher', () => {
-  beforeEach(() => jest.useFakeTimers());
-  afterEach(() => jest.useRealTimers());
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
 
   it('sends one batch per interval with the latest position per racer', () => {
     const sent: [string, ProgressUpdate[]][] = [];
@@ -13,13 +17,13 @@ describe('ProgressBatcher', () => {
     }
     batcher.push('r2', { userId: 'x', position: 5, wpm: 50 });
     expect(sent).toHaveLength(0);
-    jest.advanceTimersByTime(150);
+    vi.advanceTimersByTime(150);
     expect(sent).toHaveLength(2);
     const [, r1] = sent.find(([id]) => id === 'r1')!;
     expect(r1).toHaveLength(50);
     expect(r1.every(u => u.position === 2 && u.wpm === 20)).toBe(true);
     // Nothing new, nothing sent.
-    jest.advanceTimersByTime(1000);
+    vi.advanceTimersByTime(1000);
     expect(sent).toHaveLength(2);
   });
 
@@ -31,7 +35,7 @@ describe('ProgressBatcher', () => {
     expect(sent).toEqual(['r1']);
     batcher.push('r1', { userId: 'a', position: 4, wpm: 30 });
     batcher.stop();
-    jest.advanceTimersByTime(500);
+    vi.advanceTimersByTime(500);
     expect(sent).toEqual(['r1']);
   });
 });

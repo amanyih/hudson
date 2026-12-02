@@ -1,4 +1,5 @@
-import { dailyStreak } from './streak';
+import { describe, expect, it } from 'vitest';
+import { dailyStreak } from '../../../src/daily/streak';
 
 describe('dailyStreak', () => {
   it('counts consecutive days up to today', () => {

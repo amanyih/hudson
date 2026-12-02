@@ -37,9 +37,11 @@ type LanguageEntry = {
   dir: 'ltr' | 'rtl';
   file: string;
 };
-export const LANGUAGE_INFO: LanguageEntry[] = Array.from(
-  registry as unknown as LanguageEntry[],
-);
+// CommonJS (the Nest build) gives the array itself; ES module loaders (the
+// test runner) wrap JSON as `{ default: [...] }`.
+const entries = ((registry as { default?: unknown }).default ??
+  registry) as LanguageEntry[];
+export const LANGUAGE_INFO: LanguageEntry[] = Array.from(entries);
 export const LANGUAGES = LANGUAGE_INFO.map(l => l.id);
 export type Language = string;
 

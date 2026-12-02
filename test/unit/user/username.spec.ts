@@ -1,4 +1,9 @@
-import { isValidUsername, normalizeUsername, randomUsername } from './username';
+import { describe, expect, it } from 'vitest';
+import {
+  isValidUsername,
+  normalizeUsername,
+  randomUsername,
+} from '../../../src/user/username';
 
 describe('usernames', () => {
   it('generates Reddit-style handles that are always valid', () => {

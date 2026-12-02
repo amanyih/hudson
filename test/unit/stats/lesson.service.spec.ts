@@ -1,4 +1,5 @@
-import { currentStreak } from './lesson.service';
+import { describe, expect, it } from 'vitest';
+import { currentStreak } from '../../../src/stats/lesson.service';
 
 const d = (s: string) => new Date(`${s}T12:00:00Z`);
 

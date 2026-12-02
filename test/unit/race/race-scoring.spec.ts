@@ -1,10 +1,11 @@
+import { describe, expect, it } from 'vitest';
 import {
   compareFinishers,
   completionTimeOf,
   LATENCY_CREDIT_MS,
   rankFinishers,
   scoreFinish,
-} from './race-scoring';
+} from '../../../src/race/race-scoring';
 
 const chars = (s: string) => Array.from(s);
 

@@ -1,10 +1,11 @@
+import { describe, expect, it } from 'vitest';
 import {
   curveFromPractice,
   curveFromRace,
   ghostFinishMs,
   ghostPosition,
   ghostWpm,
-} from './ghosts';
+} from '../../../src/race/ghosts';
 
 describe('ghosts', () => {
   // 10 chars/s for 3 s, from a race timeline.

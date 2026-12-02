@@ -1,5 +1,9 @@
-import { practiceResult } from '../../test/fixtures/practice-result';
-import { checkPlausibility, rhythmFlag } from './result-plausibility';
+import { describe, expect, it } from 'vitest';
+import { practiceResult } from '../../fixtures/practice-result';
+import {
+  checkPlausibility,
+  rhythmFlag,
+} from '../../../src/result/result-plausibility';
 
 const check = (r: Record<string, unknown>) =>
   checkPlausibility(r as unknown as Parameters<typeof checkPlausibility>[0]);
