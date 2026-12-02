@@ -1,12 +1,11 @@
+import { IsInt, IsOptional, Min } from 'class-validator';
 import {
   Body,
   Controller,
-  DefaultValuePipe,
   Delete,
   Get,
   Param,
   Patch,
-  ParseIntPipe,
   ParseUUIDPipe,
   Post,
   Query,
@@ -24,7 +23,13 @@ import {
 } from './dto/create-race.dto';
 import { RaceService } from './race.service';
 
-const clamp = (value: number) => Math.min(Math.max(value, 1), 100);
+/** ?limit: how many of your races (20 by default; more than 100 lists 100). */
+class RaceResultsQueryDto {
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  limit: number = 20;
+}
 
 /**
  * HTTP side of races: creating, listing and reading. Joining, starting,
@@ -70,11 +75,8 @@ export class RaceController {
   }
 
   @Get('results/me')
-  myResults(
-    @GetUser() user: User,
-    @Query('limit', new DefaultValuePipe(20), ParseIntPipe) limit: number,
-  ) {
-    return this.raceService.historyFor(user.id, clamp(limit));
+  myResults(@GetUser() user: User, @Query() query: RaceResultsQueryDto) {
+    return this.raceService.historyFor(user.id, Math.min(query.limit, 100));
   }
 
   @Get(':id')

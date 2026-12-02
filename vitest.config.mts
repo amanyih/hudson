@@ -36,6 +36,8 @@ export default defineConfig({
       include: ['src/**/*.ts'],
       exclude: ['src/main.ts', 'src/**/*.module.ts', 'src/**/*.dto.ts'],
       reporter: ['text-summary', 'html', 'lcov'],
+      // Ratchet: raise these as coverage grows; never lower them.
+      thresholds: { statements: 94, branches: 84, functions: 95, lines: 95 },
     },
   },
 });

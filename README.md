@@ -34,8 +34,9 @@ authenticate anyone.
 | `pnpm start:dev` | Watch mode |
 | `pnpm build` / `pnpm start:prod` | Compile to `dist/` and run |
 | `pnpm lint` / `pnpm typecheck` | ESLint + Prettier / `tsc` |
-| `pnpm test` | Unit tests |
-| `pnpm test:e2e` | End-to-end tests against a real `hudson_test` database (created automatically; see `test/e2e.env`). Uses a local signing key instead of the web app's JWKS and real Socket.IO clients. |
+| `pnpm test` / `pnpm test:unit` | Unit tests (`test/unit/<module>`) |
+| `pnpm test:integration` | Integration tests (`test/integration/<module>/<feature>.spec.ts`) against a throwaway Postgres that Testcontainers starts (Docker required; no local database needed). Real HTTP and Socket.IO clients, a local signing key instead of the web app's JWKS. |
+| `pnpm test:all` / `pnpm test:coverage` | Both, in order; coverage fails below the thresholds in `vitest.config.mts` |
 | `pnpm exec prisma migrate dev --name <name>` | Create a migration after editing `prisma/schema.prisma` |
 
 ## Configuration
@@ -94,3 +95,31 @@ Lobbies nobody starts within two hours drop out of lists. `/notifications` pushe
   one Hudson instance, or add a shared Socket.IO adapter (e.g. Redis) before scaling
   out. In-flight races are recovered after a restart.
 - Deployment, backups and the container image: see [DEPLOYMENT.md](DEPLOYMENT.md).
+
+## Tests
+
+Vitest with SWC. Layout:
+
+- `test/unit/<module>/` — pure logic (scoring, plausibility, streaks, usernames…)
+- `test/integration/<module>/<feature>.spec.ts` — every route and socket event:
+  the happy path, validation, authentication and ownership, edge cases and
+  side effects (badges, XP, notifications, streaks)
+- `test/support/` — the app harness (`setUpApp()` boots Nest once per file
+  and empties the database before each test), signing keys, socket helpers
+- `test/factories/` — `createUser`, `saveResult`, `makeFriends`, `createRace`…
+- `test/fixtures/` — payloads (a practice result whose numbers add up)
+- `test/setup/` — the Postgres container, migrated once as a template and
+  cloned per worker so files run in parallel
+
+```ts
+describe('GET /api/result/me', () => {
+  const app = setUpApp();
+
+  it('lists your results, newest first', async () => {
+    const user = await createUser(app());
+    await saveResults(app(), user, [40, 50, 60]);
+    const list = (await app().http().get('/api/result/me').set(user.auth)).body.data;
+    expect(list.map(r => r.wpm)).toEqual([60, 50, 40]);
+  });
+});
+```
