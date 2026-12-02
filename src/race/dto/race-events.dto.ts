@@ -38,6 +38,17 @@ export class RaceFinishDto extends RaceRefDto {
   @Min(0)
   @Max(100_000)
   mistakes: number = 0;
+
+  /**
+   * The racer's own time from the start to their last key (on the server's
+   * clock, via the offset the client keeps). Taken only within a small window
+   * below the server's measurement; see RaceService.finish.
+   */
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(24 * 60 * 60 * 1000)
+  elapsedMs?: number;
 }
 
 export class RaceMessageDto extends RaceRefDto {

@@ -28,7 +28,12 @@ import {
   UpdateRaceDto,
 } from './dto/create-race.dto';
 import { generateRaceName } from './race-name';
-import { rankFinishers, scoreFinish, WinRuleId } from './race-scoring';
+import {
+  completionTimeOf,
+  rankFinishers,
+  scoreFinish,
+  WinRuleId,
+} from './race-scoring';
 import { ProgressTrack } from './progress-track';
 import {
   curveFromPractice,
@@ -1071,6 +1076,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
     userId: string,
     typedText: string,
     mistakes = 0,
+    clientElapsedMs?: number,
   ): Promise<RaceState> {
     const now = Date.now();
     const race = await this.findRace(raceId);
@@ -1089,7 +1095,10 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
     if (typed.length !== target.length) {
       throw new BadRequestException('Finish the whole text before submitting');
     }
-    const completionTime = Math.max(1, now - race.startTime.getTime());
+    const completionTime = completionTimeOf(
+      now - race.startTime.getTime(),
+      clientElapsedMs,
+    );
     const raw = typed.length / 5 / (completionTime / 60_000);
     if (raw > this.raceConfig.maxWpm) {
       throw new BadRequestException('Result rejected as implausible');

@@ -189,12 +189,16 @@ export class RaceGateway
   @SubscribeMessage(RaceEvents.FINISH)
   finish(@MessageBody() payload: unknown, @ConnectedSocket() client: Socket) {
     return this.run(async () => {
-      const { raceId, typedText, mistakes } = parse(RaceFinishDto, payload);
+      const { raceId, typedText, mistakes, elapsedMs } = parse(
+        RaceFinishDto,
+        payload,
+      );
       return this.races.finish(
         raceId,
         (client.data as SocketData).user.id,
         typedText,
         mistakes,
+        elapsedMs,
       );
     });
   }

@@ -1,4 +1,10 @@
-import { compareFinishers, rankFinishers, scoreFinish } from './race-scoring';
+import {
+  compareFinishers,
+  completionTimeOf,
+  LATENCY_CREDIT_MS,
+  rankFinishers,
+  scoreFinish,
+} from './race-scoring';
 
 const chars = (s: string) => Array.from(s);
 
@@ -65,5 +71,25 @@ describe('win rules', () => {
   });
   it('SPEED puts net speed first', () => {
     expect(order('SPEED')).toEqual(['dash', 'quick', 'steady', 'careful']);
+  });
+});
+
+describe('finish time', () => {
+  it("uses the racer's own time when it is within the latency window", () => {
+    expect(completionTimeOf(30_250, 30_000)).toBe(30_000);
+  });
+
+  it("never takes more than the window off the server's time", () => {
+    expect(completionTimeOf(30_000, 10_000)).toBe(30_000 - LATENCY_CREDIT_MS);
+  });
+
+  it('never lets a racer claim more time than the server saw', () => {
+    expect(completionTimeOf(30_000, 45_000)).toBe(30_000);
+  });
+
+  it("falls back to the server's time without a usable client time", () => {
+    expect(completionTimeOf(30_000)).toBe(30_000);
+    expect(completionTimeOf(30_000, Number.NaN)).toBe(30_000);
+    expect(completionTimeOf(0, 0)).toBe(1);
   });
 });
