@@ -40,6 +40,28 @@ export function scoreFinish(
   };
 }
 
+/**
+ * Most network delay a racer's own finish time can take off the server's.
+ * The server hears about a finish after the racer saw GO late and their last
+ * key travelled back, so its own clock overstates the time by about one round
+ * trip. Within this window the racer's measurement wins; beyond it the
+ * server's stands, so a doctored time gains at most this much.
+ */
+export const LATENCY_CREDIT_MS = 1_000;
+
+/** The time a finish counts with: see LATENCY_CREDIT_MS. */
+export function completionTimeOf(serverMs: number, clientMs?: number) {
+  const server = Math.max(1, Math.round(serverMs));
+  if (clientMs === undefined || !Number.isFinite(clientMs)) return server;
+  return Math.max(
+    1,
+    Math.min(
+      server,
+      Math.max(server - LATENCY_CREDIT_MS, Math.round(clientMs)),
+    ),
+  );
+}
+
 export type Rankable = {
   score: number;
   accuracy: number;

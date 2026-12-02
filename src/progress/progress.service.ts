@@ -1,7 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { Badge, NotificationType, Prisma } from '@prisma/client';
-import { BADGE_DEFINITIONS, Totals } from '../badge/badge.definitions';
+import {
+  BADGE_DEFINITIONS,
+  earned,
+  progressToward,
+  Totals,
+} from '../badge/badge.definitions';
 import { PrismaService } from '../prisma/prisma.service';
+import { rankedResult } from '../result/ranked';
 
 type Tx = Prisma.TransactionClient;
 
@@ -29,7 +35,7 @@ export class ProgressService {
   async refreshWithin(tx: Tx, userId: string): Promise<Badge[]> {
     const totals = await this.totals(tx, userId);
 
-    const earnedKeys = BADGE_DEFINITIONS.filter(b => b.rule(totals)).map(
+    const earnedKeys = BADGE_DEFINITIONS.filter(b => earned(b, totals)).map(
       b => b.key,
     );
     const badges = earnedKeys.length
@@ -100,8 +106,23 @@ export class ProgressService {
     return newBadges;
   }
 
+  /** How close the user is to each badge they don't have yet. */
+  async badgeProgress(userId: string) {
+    const totals = await this.totals(this.prisma, userId);
+    return Object.fromEntries(
+      BADGE_DEFINITIONS.map(b => [
+        b.key,
+        {
+          ...progressToward(b, totals),
+          metric: b.goal.metric,
+          earned: earned(b, totals),
+        },
+      ]),
+    );
+  }
+
   private async totals(tx: Tx, userId: string): Promise<Totals> {
-    const [[practice], days, [races], friends] = await Promise.all([
+    const [[practice], days, [races], friends, account] = await Promise.all([
       tx.$queryRaw<
         {
           tests: bigint;
@@ -123,8 +144,8 @@ export class ProgressService {
       >`
         SELECT
           COUNT(*) AS "tests",
-          MAX("wpm") FILTER (WHERE "kind" IN ('free', 'adaptive')) AS "bestWpm",
-          MAX("burst") FILTER (WHERE "kind" IN ('free', 'adaptive')) AS "bestBurst",
+          MAX("wpm") FILTER (WHERE ${rankedResult('')}) AS "bestWpm",
+          MAX("burst") FILTER (WHERE ${rankedResult('')}) AS "bestBurst",
           SUM("duration") AS "timeSpentMs",
           COUNT(*) FILTER (WHERE "accuracy" >= 95) AS "accurate95",
           COUNT(*) FILTER (WHERE "accuracy" >= 98) AS "accurate98",
@@ -137,11 +158,11 @@ export class ProgressService {
           COUNT(*) FILTER (WHERE "numbers") AS "numberTests",
           COUNT(*) FILTER (WHERE "testLanguage" = 'amharic') AS "amharicTests",
           COUNT(DISTINCT "testLanguage") AS "languages"
-        FROM "Result" WHERE "userId" = ${userId}
+        FROM "Result" WHERE "userId" = ${userId} AND NOT "flagged"
       `,
       tx.$queryRaw<{ day: Date }[]>`
         SELECT DISTINCT DATE("createdAt") AS "day"
-        FROM "Result" WHERE "userId" = ${userId}
+        FROM "Result" WHERE "userId" = ${userId} AND NOT "flagged"
         ORDER BY "day"
       `,
       tx.$queryRaw<
@@ -153,17 +174,27 @@ export class ProgressService {
         }[]
       >`
         SELECT
-          COUNT(*) FILTER (WHERE "completionTime" IS NOT NULL) AS "completed",
-          COUNT(*) FILTER (WHERE "isWinner") AS "wins",
-          COUNT(*) FILTER (WHERE "completionTime" IS NOT NULL AND "rank" BETWEEN 1 AND 3) AS "podiums",
-          MAX("wpm") FILTER (WHERE "completionTime" IS NOT NULL) AS "bestWpm"
-        FROM "RaceResult" WHERE "userId" = ${userId}
+          COUNT(*) FILTER (WHERE rr."completionTime" IS NOT NULL) AS "completed",
+          COUNT(*) FILTER (WHERE rr."isWinner") AS "wins",
+          -- A podium needs someone to beat: another racer or a ghost.
+          COUNT(*) FILTER (
+            WHERE rr."completionTime" IS NOT NULL AND rr."rank" BETWEEN 1 AND 3
+              AND cardinality(r."participants")
+                + COALESCE(jsonb_array_length(r."ghosts"), 0) >= 2
+          ) AS "podiums",
+          MAX(rr."wpm") FILTER (WHERE rr."completionTime" IS NOT NULL) AS "bestWpm"
+        FROM "RaceResult" rr JOIN "Race" r ON r."id" = rr."raceId"
+        WHERE rr."userId" = ${userId}
       `,
       tx.friendship.count({
         where: {
           status: 'ACCEPTED',
           OR: [{ requesterId: userId }, { addresseeId: userId }],
         },
+      }),
+      tx.user.findUnique({
+        where: { id: userId },
+        select: { verified: true, twoFactor: true },
       }),
     ]);
 
@@ -190,6 +221,8 @@ export class ProgressService {
       podiums: Number(races.podiums),
       bestRaceWpm: races.bestWpm ?? 0,
       friends,
+      verified: account?.verified ? 1 : 0,
+      twoFactor: account?.twoFactor ? 1 : 0,
     };
   }
 }

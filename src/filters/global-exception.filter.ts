@@ -58,6 +58,27 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       return PRISMA_STATUS[exception.code];
     }
 
+    // Body parser errors (too large, malformed JSON) carry their own 4xx.
+    if (isClientError(exception)) {
+      return [exception.status, exception.message];
+    }
+
     return [HttpStatus.INTERNAL_SERVER_ERROR, 'Internal server error'];
   }
+}
+
+function isClientError(
+  exception: unknown,
+): exception is { status: number; message: string } {
+  if (typeof exception !== 'object' || exception === null) return false;
+  const { status, expose } = exception as {
+    status?: unknown;
+    expose?: unknown;
+  };
+  return (
+    expose === true &&
+    typeof status === 'number' &&
+    status >= 400 &&
+    status < 500
+  );
 }

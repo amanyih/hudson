@@ -31,6 +31,8 @@ export type RaceConfig = {
   reconnectGraceMs: number;
   /** Finishes faster than this are rejected as implausible. */
   maxWpm: number;
+  quickFillMs: number;
+  quickJoinedMs: number;
 };
 
 export enum Config {

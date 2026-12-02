@@ -24,6 +24,14 @@ model User {
   /// Anonymous guest (races from a link, no account). Hidden from search,
   /// profiles and leaderboards; can't save practice results.
   isGuest           Boolean  @default(false)
+  /// Notification groups the user turned off (see notification-groups.ts).
+  mutedNotifications String[] @default([])
+  /// Lets quick races replay this user's runs as ghosts.
+  allowGhost        Boolean  @default(true)
+  /// When they finished (or skipped) the newcomer walkthrough; null = show it.
+  tourDoneAt        DateTime?
+  /// Two-factor sign-in is on (mirrored from Better Auth via the JWT).
+  twoFactor         Boolean  @default(false)
 
   Result          Result[]
   UserData        UserData?
@@ -37,6 +45,29 @@ model User {
   LessonProgress         UserLessonProgress[]
   FriendRequestsSent     Friendship[] @relation("FriendRequester")
   FriendRequestsReceived Friendship[] @relation("FriendAddressee")
+  DailyPlays             DailyPlay[]
+  Feedback               Feedback[]
+}
+
+/// Bug reports, feature ideas and other feedback sent from the site.
+model Feedback {
+  id        String   @id @default(uuid())
+  /// bug | idea | other
+  kind      String
+  message   String
+  /// The page they were on.
+  page      String?
+  /// Where to reply (signed-out senders may leave one).
+  email     String?
+  userAgent String?
+  /// new | seen | done
+  status    String   @default("new")
+  userId    String?
+  createdAt DateTime @default(now())
+
+  User User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
 }
 
 /// Running per-key totals across all of a user's practice, per language.
@@ -135,6 +166,13 @@ model Result {
   attemptId       String?  @unique
   /// Shared by its owner: anyone with /result/:id can see it.
   shared          Boolean  @default(false)
+  /// kind = daily: the day's challenge this run was for.
+  dailyId         String?
+  Daily           DailyChallenge? @relation(fields: [dailyId], references: [id], onDelete: SetNull)
+  /// Passed the consistency checks but typed like a script (see
+  /// result-plausibility.ts): kept for its owner, never ranked.
+  flagged         Boolean  @default(false)
+  flagReason      String?
   userId          String
   createdAt       DateTime @default(now())
 
@@ -143,6 +181,36 @@ model Result {
   @@index([userId, mode, submode, testLanguage, punctuation, numbers])
   @@index([mode, submode, testLanguage, punctuation, numbers, wpm])
   @@index([createdAt])
+  @@index([dailyId, userId, createdAt])
+}
+
+/// A day (UTC) a user played the daily challenge: their daily streak.
+/// Written when a daily result is saved, or merged from a device's local
+/// streak when they sign in.
+model DailyPlay {
+  userId    String
+  /// YYYY-MM-DD (UTC).
+  date      String
+  createdAt DateTime @default(now())
+
+  User User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, date])
+}
+
+/// The same text for everyone, one per day (UTC) and language. Each typist's
+/// first attempt is ranked; later ones are practice.
+model DailyChallenge {
+  id        String   @id @default(uuid())
+  /// YYYY-MM-DD (UTC).
+  date      String
+  language  String
+  text      String
+  createdAt DateTime @default(now())
+
+  Result Result[]
+
+  @@unique([date, language])
 }
 
 model UserData {
@@ -220,12 +288,21 @@ model Race {
   template       String?
   /// The follow-up race created from this one, if any.
   rematchId      String?
+  /// Made by Quick race matchmaking: starts by itself at quickStartAt.
+  quick          Boolean    @default(false)
+  quickStartAt   DateTime?
+  /// Recorded runs filling a quick race (see ghosts.ts). Never racers.
+  ghosts         Json?
+  /// Names racers chose for this race only: { userId: name }. Their
+  /// profile name is untouched.
+  racerNames     Json?
   userId         String
 
   RaceResult RaceResult[]
   User       User         @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([isPublic, status, createdAt])
+  @@index([quick, status, language])
   @@index([userId])
 }
 
@@ -241,6 +318,9 @@ model RaceResult {
   score          Float   @default(0)
   /// Wrong keystrokes made during the race.
   mistakes       Int     @default(0)
+  /// Server-observed progress: [ms since start, caret position] pairs,
+  /// flattened. Finishers only.
+  timeline       Int[]   @default([])
   rank           Int
   isWinner       Boolean @default(false)
 

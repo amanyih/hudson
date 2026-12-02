@@ -1,25 +1,19 @@
 import { io } from 'socket.io-client';
 import { bearer, createTestContext, TestContext } from './helpers';
 import { LANGUAGES } from '../../src/shared/types/types.config';
-
-const practiceResult = (overrides: Record<string, unknown> = {}) => ({
-  wpm: 60,
-  rawWpm: 64,
-  accuracy: 96,
-  charactersTotal: 150,
-  mode: 'TIME',
-  submode: 30,
-  punctuation: false,
-  numbers: false,
-  testLanguage: 'english',
-  keySpacing: [120, 130],
-  keyDuration: [],
-  duration: 30_000,
-  ...overrides,
-});
+import { practiceResult } from '../fixtures/practice-result';
 
 describe('Hudson API (e2e)', () => {
   let ctx: TestContext;
+
+  /** Picks a username (handles are random at sign-up). */
+  const handle = (user: { token: string }, username: string) =>
+    ctx
+      .http()
+      .patch('/api/user/me/username')
+      .set(bearer(user.token))
+      .send({ username })
+      .expect(200);
 
   beforeAll(async () => {
     ctx = await createTestContext();
@@ -92,7 +86,7 @@ describe('Hudson API (e2e)', () => {
 
   describe('practice results', () => {
     it('saves results, updates stats, awards badges with XP and notifies', async () => {
-      const user = await ctx.user();
+      const user = await ctx.user({ emailVerified: false });
       const created = await ctx
         .http()
         .post('/api/result')
@@ -201,52 +195,36 @@ describe('Hudson API (e2e)', () => {
       expect(await ctx.prisma.result.count()).toBe(1);
     });
 
-    it('stores detailed metrics and defaults them for older clients', async () => {
+    it('stores detailed metrics', async () => {
       const user = await ctx.user();
+      const body = practiceResult({ consistency: 81.5, burst: 140 });
       const detailed = (
         await ctx
           .http()
           .post('/api/result')
           .set(bearer(user.token))
-          .send(
-            practiceResult({
-              consistency: 81.5,
-              burst: 140,
-              charStats: {
-                correct: 120,
-                incorrect: 2,
-                corrected: 3,
-                keystrokes: 125,
-              },
-              wpmSeries: [40, 52, 60],
-              rawSeries: [44, 60, 66],
-              errorSeries: [0, 1, 0],
-            }),
-          )
+          .send(body)
           .expect(201)
       ).body.data;
       expect(detailed).toMatchObject({
         consistency: 81.5,
         burst: 140,
-        charStats: { correct: 120, corrected: 3 },
-        errorSeries: [0, 1, 0],
+        charStats: body.charStats,
+        errorSeries: body.errorSeries,
+        flagged: false,
       });
+    });
 
+    it('requires the character counts the speeds are checked against', async () => {
+      const user = await ctx.user();
       const legacy: Record<string, unknown> = practiceResult();
-      delete legacy.keyDuration;
-      const plain = (
-        await ctx
-          .http()
-          .post('/api/result')
-          .set(bearer(user.token))
-          .send(legacy)
-          .expect(201)
-      ).body.data;
-      expect(plain).toMatchObject({
-        consistency: 0,
-        wpmSeries: [],
-        charStats: null,
-      });
+      delete legacy.charStats;
+      await ctx
+        .http()
+        .post('/api/result')
+        .set(bearer(user.token))
+        .send(legacy)
+        .expect(400);
     });
 
     it('accepts custom lengths, up to an hour', async () => {
@@ -290,7 +268,7 @@ describe('Hudson API (e2e)', () => {
           .http()
           .post('/api/result')
           .set(bearer(user.token))
-          .send(practiceResult(bad))
+          .send({ ...practiceResult(), ...bad })
           .expect(400);
       }
     });
@@ -391,6 +369,106 @@ describe('Hudson API (e2e)', () => {
     });
   });
 
+  describe('result integrity', () => {
+    const board = async () =>
+      (
+        await ctx
+          .http()
+          .get('/api/result/leaderboard?mode=TIME&submode=30&language=english')
+      ).body.data.map((e: { wpm: number }) => e.wpm);
+
+    it('rejects results whose numbers do not add up', async () => {
+      const user = await ctx.user();
+      const honest = practiceResult({ wpm: 60 });
+      for (const forged of [
+        { ...honest, wpm: 140 },
+        { ...honest, accuracy: 100 },
+        { ...honest, keySpacing: [100, 100] },
+      ]) {
+        const res = await ctx
+          .http()
+          .post('/api/result')
+          .set(bearer(user.token))
+          .send(forged)
+          .expect(400);
+        expect(JSON.stringify(res.body)).toContain('implausible');
+      }
+      expect(await ctx.prisma.result.count()).toBe(0);
+    });
+
+    it('keeps scripted-looking results for their owner but never ranks them', async () => {
+      const user = await ctx.user();
+      const saved = (
+        await ctx
+          .http()
+          .post('/api/result')
+          .set(bearer(user.token))
+          .send(practiceResult({ wpm: 180, rhythm: 'robot' }))
+          .expect(201)
+      ).body.data;
+      expect(saved).toMatchObject({
+        flagged: true,
+        flagReason: 'mechanical rhythm',
+      });
+      expect(await board()).toEqual([]);
+      const bests = (
+        await ctx.http().get('/api/result/me/bests').set(bearer(user.token))
+      ).body.data;
+      expect(bests).toEqual([]);
+    });
+
+    it('only ranks verified accounts', async () => {
+      const unverified = await ctx.user({ emailVerified: false });
+      const verified = await ctx.user();
+      for (const [user, wpm] of [
+        [unverified, 90],
+        [verified, 60],
+      ] as const) {
+        await ctx
+          .http()
+          .post('/api/result')
+          .set(bearer(user.token))
+          .send(practiceResult({ wpm }))
+          .expect(201);
+      }
+      expect(await board()).toEqual([60]);
+    });
+
+    it('limits how many results one user saves per minute', async () => {
+      const previous = process.env.RESULT_RATE_LIMIT_PER_MINUTE;
+      process.env.RESULT_RATE_LIMIT_PER_MINUTE = '3';
+      try {
+        const user = await ctx.user();
+        const other = await ctx.user();
+        for (let i = 0; i < 3; i++) {
+          await ctx
+            .http()
+            .post('/api/result')
+            .set(bearer(user.token))
+            .send(practiceResult())
+            .expect(201);
+        }
+        await ctx
+          .http()
+          .post('/api/result')
+          .set(bearer(user.token))
+          .send(practiceResult())
+          .expect(429);
+        // Someone else (e.g. on the same network) is unaffected.
+        await ctx
+          .http()
+          .post('/api/result')
+          .set(bearer(other.token))
+          .send(practiceResult())
+          .expect(201);
+      } finally {
+        if (previous === undefined)
+          delete process.env.RESULT_RATE_LIMIT_PER_MINUTE;
+        else process.env.RESULT_RATE_LIMIT_PER_MINUTE = previous;
+      }
+    });
+  });
+
   describe('profile and settings', () => {
     it('partial updates keep the other fields', async () => {
       const user = await ctx.user();
@@ -466,8 +544,22 @@ describe('Hudson API (e2e)', () => {
         .expect(400);
     });
 
+    it('never shows the email: no name means the handle is the display name', async () => {
+      const sub = 'no-name-user';
+      const token = await ctx.sign({
+        sub,
+        email: 'private.person@example.test',
+        emailVerified: true,
+      });
+      const me = (await ctx.http().get('/api/user/me').set(bearer(token))).body
+        .data;
+      expect(me.username).not.toContain('private');
+      expect(me.UserData.displayName).toBe(me.username);
+    });
+
     it('serves public profiles by id or username, and badges without login', async () => {
       const user = await ctx.user({ name: 'Sally Carrera' });
+      await handle(user, 'sally_carrera');
       const me = (await ctx.http().get('/api/user/me').set(bearer(user.token)))
         .body.data;
       expect(me.username).toBe('sally_carrera');
@@ -501,10 +593,14 @@ describe('Hudson API (e2e)', () => {
             .username,
         );
       }
-      const [ua, ub, uc] = usernames;
-      expect(ua).toBe('doc_hudson');
-      expect(ub).toMatch(/^doc_hudson_\d{4}$/);
-      expect(uc).toBe('racer');
+      // Random Reddit-style handles: nothing from the name or the email.
+      for (const name of usernames) {
+        expect(name).toMatch(/^[a-z]+_[a-z]+_\d{4}$/);
+        expect(name).not.toContain('doc');
+        expect(name).not.toContain('x1');
+      }
+      expect(new Set(usernames).size).toBe(3);
+      await handle(a, 'doc_hudson');
 
       const check = (u: string, token = b.token) =>
         ctx
@@ -517,6 +613,7 @@ describe('Hudson API (e2e)', () => {
         available: true,
       });
       expect(await check('no')).toMatchObject({ valid: false });
+      expect(await check('doc4')).toMatchObject({ valid: false }); // under 5
       expect(await check('Hudson_Hornet')).toMatchObject({
         username: 'hudson_hornet',
         available: true,
@@ -549,6 +646,9 @@ describe('Hudson API (e2e)', () => {
       const sally = await ctx.user({ name: 'Sally' });
       const mater = await ctx.user({ name: 'Mater' });
       const stranger = await ctx.user({ name: 'Stranger Danger' });
+      await handle(sally, 'sally');
+      await handle(mater, 'mater');
+      await handle(stranger, 'stranger_danger');
       const ids: Record<string, string> = {};
       for (const [key, u] of Object.entries({ sally, mater, stranger })) {
         ids[key] = (
@@ -654,20 +754,589 @@ describe('Hudson API (e2e)', () => {
     });
   });
 
+  describe('account data and preferences', () => {
+    const me = async (token: string) =>
+      (await ctx.http().get('/api/user/me').set(bearer(token))).body.data;
+
+    it("deleting your account keeps other racers' results and drops your chat", async () => {
+      const host = await ctx.user();
+      const guest = await ctx.user();
+      const [hostId, guestId] = [
+        (await me(host.token)).id,
+        (await me(guest.token)).id,
+      ];
+      const race = await ctx.prisma.race.create({
+        data: {
+          name: 'Shared',
+          subMode: 25,
+          language: 'english',
+          startTime: new Date(),
+          status: 'FINISHED',
+          participants: [hostId, guestId],
+          userId: hostId,
+        },
+      });
+      await ctx.prisma.raceResult.createMany({
+        data: [hostId, guestId].map((userId, i) => ({
+          raceId: race.id,
+          userId,
+          wordsTyped: 25,
+          completionTime: 20_000 + i,
+          wpm: 60,
+          accuracy: 98,
+          rank: i + 1,
+        })),
+      });
+      await ctx.prisma.message.create({
+        data: { content: 'gg', senderId: hostId, raceId: race.id },
+      });
+      await ctx.prisma.growthEvent.create({
+        data: { kind: 'race_created', userId: hostId, raceId: race.id },
+      });
+
+      await ctx
+        .http()
+        .delete('/api/user/me')
+        .set(bearer(host.token))
+        .expect(200);
+
+      const kept = await ctx.prisma.race.findUniqueOrThrow({
+        where: { id: race.id },
+      });
+      expect(kept).toMatchObject({ userId: guestId, participants: [guestId] });
+      expect(
+        await ctx.prisma.raceResult.count({ where: { userId: guestId } }),
+      ).toBe(1);
+      expect(await ctx.prisma.message.count()).toBe(0);
+      expect(
+        await ctx.prisma.growthEvent.count({ where: { userId: hostId } }),
+      ).toBe(0);
+      // Kept for the weekly numbers, without the user.
+      expect(
+        await ctx.prisma.growthEvent.count({
+          where: { raceId: race.id, userId: null },
+        }),
+      ).toBe(1);
+    });
+
+    it('exports everything kept about you, without secrets', async () => {
+      const user = await ctx.user();
+      await ctx
+        .http()
+        .post('/api/result')
+        .set(bearer(user.token))
+        .send(practiceResult())
+        .expect(201);
+      const data = (
+        await ctx
+          .http()
+          .get('/api/user/me/export')
+          .set(bearer(user.token))
+          .expect(200)
+      ).body.data;
+      expect(data.Result).toHaveLength(1);
+      expect(data.UserAchievement.length).toBeGreaterThan(0);
+      expect(data.Notification.length).toBeGreaterThan(0);
+      expect(data).toHaveProperty('chatMessages');
+      expect(data).not.toHaveProperty('passwordHash');
+      expect(data).not.toHaveProperty('betterAuthSubject');
+    });
+
+    it('hides notifications from muted groups', async () => {
+      const user = await ctx.user();
+      await ctx
+        .http()
+        .post('/api/result')
+        .set(bearer(user.token))
+        .send(practiceResult())
+        .expect(201);
+      const unread = async () =>
+        (
+          await ctx
+            .http()
+            .get('/api/notification/unread-count')
+            .set(bearer(user.token))
+        ).body.data.count;
+      expect(await unread()).toBeGreaterThan(0);
+
+      const saved = await ctx
+        .http()
+        .patch('/api/user/me/preferences')
+        .set(bearer(user.token))
+        .send({ mutedNotifications: ['progress'] })
+        .expect(200);
+      expect(saved.body.data.mutedNotifications).toEqual(['progress']);
+      expect(await unread()).toBe(0);
+      expect((await me(user.token)).mutedNotifications).toEqual(['progress']);
+
+      await ctx
+        .http()
+        .patch('/api/user/me/preferences')
+        .set(bearer(user.token))
+        .send({ mutedNotifications: ['everything'] })
+        .expect(400);
+    });
+  });
+
+  describe('daily challenge, badge progress and improvement', () => {
+    const today = async (token?: string) => {
+      const req = ctx.http().get('/api/daily/today?language=english');
+      if (token) req.set(bearer(token));
+      return (await req.expect(200)).body.data;
+    };
+    const daily = (
+      d: { id: string; words: number },
+      overrides: Record<string, unknown> = {},
+    ) =>
+      practiceResult({
+        kind: 'daily',
+        dailyId: d.id,
+        mode: 'WORDS',
+        submode: d.words,
+        duration: 20_000,
+        ...overrides,
+      });
+
+    it("ranks each typist's first attempt at today's text", async () => {
+      const a = await ctx.user({ name: 'Alpha' });
+      const b = await ctx.user({ name: 'Bravo' });
+      const [first, again] = await Promise.all([today(), today()]);
+      expect(again.id).toBe(first.id); // one challenge per day, even at once
+      expect(first.words).toBe(30);
+
+      const post = (token: string, body: Record<string, unknown>) =>
+        ctx.http().post('/api/result').set(bearer(token)).send(body);
+      await post(a.token, daily(first, { wpm: 60 })).expect(201);
+      await post(a.token, daily(first, { wpm: 99 })).expect(201); // retry
+      await post(b.token, daily(first, { wpm: 70 })).expect(201);
+
+      const board = (
+        await ctx.http().get(`/api/daily/${first.id}/board`).expect(200)
+      ).body.data;
+      expect(board.map(e => [e.rank, e.displayName, e.wpm])).toEqual([
+        [1, 'Bravo', 70],
+        [2, 'Alpha', 60],
+      ]);
+      const mine = await today(a.token);
+      expect(mine.me).toMatchObject({ attempts: 2, rank: 2, wpm: 60 });
+      expect(mine.entrants).toBe(2);
+
+      // Daily runs don't count on the regular boards.
+      const regular = (
+        await ctx
+          .http()
+          .get('/api/result/leaderboard?mode=WORDS&submode=30&language=english')
+      ).body.data;
+      expect(regular).toEqual([]);
+
+      // Wrong length, or no challenge: rejected.
+      await post(a.token, daily(first, { submode: 25 })).expect(400);
+      await post(a.token, daily({ ...first, id: undefined })).expect(400);
+    });
+
+    it('keeps a daily streak, merges a device streak, and shares the day', async () => {
+      const user = await ctx.user({ name: 'Streaker' });
+      const d = await today();
+      const yesterday = new Date(Date.now() - 86_400_000)
+        .toISOString()
+        .slice(0, 10);
+      // Played yesterday on another device (signed out), today here.
+      const merged = await ctx
+        .http()
+        .post('/api/daily/streak/merge')
+        .set(bearer(user.token))
+        .send({ dates: [yesterday, '2999-01-01', 'nope'] })
+        .expect(201);
+      expect(merged.body.data).toMatchObject({ current: 1, best: 1 });
+
+      const saved = (
+        await ctx
+          .http()
+          .post('/api/result')
+          .set(bearer(user.token))
+          .send(daily(d, { wpm: 64, shared: true }))
+          .expect(201)
+      ).body.data;
+      const streak = (
+        await ctx
+          .http()
+          .get('/api/daily/streak/me')
+          .set(bearer(user.token))
+          .expect(200)
+      ).body.data;
+      expect(streak).toMatchObject({ current: 2, playedToday: true });
+      expect((await today(user.token)).me.streak.current).toBe(2);
+
+      await ctx
+        .http()
+        .post(`/api/result/${saved.id}/share`)
+        .set(bearer(user.token))
+        .expect(201);
+      const shared = (
+        await ctx.http().get(`/api/result/${saved.id}/public`).expect(200)
+      ).body.data;
+      expect(shared.daily).toMatchObject({
+        date: d.date,
+        counted: true,
+        rank: 1,
+        entrants: 1,
+        streak: 2,
+      });
+
+      const day = (
+        await ctx
+          .http()
+          .get(`/api/daily/day?date=${d.date}&language=english`)
+          .expect(200)
+      ).body.data;
+      expect(day).toMatchObject({ id: d.id, entrants: 1, words: 30 });
+      await ctx
+        .http()
+        .get('/api/daily/day?date=2001-01-01&language=english')
+        .expect(404);
+    });
+
+    it('shows how close you are to each badge', async () => {
+      const user = await ctx.user();
+      for (let i = 0; i < 3; i++) {
+        await ctx
+          .http()
+          .post('/api/result')
+          .set(bearer(user.token))
+          .send(practiceResult({ wpm: 45 }))
+          .expect(201);
+      }
+      const progress = (
+        await ctx
+          .http()
+          .get('/api/user/me/badge-progress')
+          .set(bearer(user.token))
+          .expect(200)
+      ).body.data;
+      expect(progress.practice_10_tests).toEqual({
+        current: 3,
+        target: 10,
+        metric: 'tests',
+        earned: false,
+      });
+      expect(progress.practice_40_wpm).toMatchObject({ earned: true });
+      expect(progress.practice_50_wpm).toEqual({
+        current: 45,
+        target: 50,
+        metric: 'bestWpm',
+        earned: false,
+      });
+    });
+
+    it('compares keys in your first and latest tests', async () => {
+      const user = await ctx.user();
+      const early = await ctx.http().get('/api/dashboard/me/improvement');
+      expect(early.status).toBe(401);
+      for (let i = 0; i < 9; i++) {
+        // e: slow and sloppy at first, quick and clean later.
+        const late = i >= 6;
+        await ctx
+          .http()
+          .post('/api/result')
+          .set(bearer(user.token))
+          .send(
+            practiceResult({
+              keyStats: {
+                e: late ? [40, 1, 4000, 39] : [40, 8, 8000, 32],
+                q: [2, 0, 400, 2],
+              },
+            }),
+          )
+          .expect(201);
+      }
+      const result = (
+        await ctx
+          .http()
+          .get('/api/dashboard/me/improvement')
+          .set(bearer(user.token))
+          .expect(200)
+      ).body.data;
+      expect(result).toMatchObject({
+        language: 'english',
+        tests: 9,
+        window: 3,
+      });
+      const e = result.keys.find((k: { key: string }) => k.key === 'e');
+      expect(e.before).toEqual({ latency: 250, errorRate: 20 });
+      expect(e.after.latency).toBeLessThan(110);
+      expect(e.latencyChange).toBeLessThan(-140);
+      expect(e.errorChange).toBeLessThan(-15);
+      // Too few presses of q to say anything.
+      expect(result.keys.some((k: { key: string }) => k.key === 'q')).toBe(
+        false,
+      );
+    });
+  });
+
+  describe('verification, walkthrough and feedback', () => {
+    const me = async (token: string) =>
+      (await ctx.http().get('/api/user/me').set(bearer(token))).body.data;
+    const badgeKeys = (user: {
+      UserAchievement: { Badge: { key: string } }[];
+    }) => user.UserAchievement.map(a => a.Badge.key);
+
+    it('verifying the email earns the Verified badge', async () => {
+      const unverified = await ctx.user({ emailVerified: false });
+      expect(badgeKeys(await me(unverified.token))).not.toContain(
+        'email_verified',
+      );
+      // Same account, now verified (the next token says so).
+      const verified = await ctx.user({
+        sub: unverified.sub,
+        email: unverified.email,
+        emailVerified: true,
+      });
+      await me(verified.token);
+      await new Promise(r => setTimeout(r, 300));
+      const after = await me(verified.token);
+      expect(after.verified).toBe(true);
+      expect(badgeKeys(after)).toContain('email_verified');
+      // Accounts that arrive verified (e.g. Google) get it straight away.
+      const google = await ctx.user();
+      await me(google.token);
+      await new Promise(r => setTimeout(r, 300));
+      expect(badgeKeys(await me(google.token))).toContain('email_verified');
+    });
+
+    it('turning on two-factor earns the Locked In badge', async () => {
+      const user = await ctx.user({ twoFactorEnabled: false });
+      expect(badgeKeys(await me(user.token))).not.toContain('two_factor');
+      const secured = await ctx.user({
+        sub: user.sub,
+        email: user.email,
+        twoFactorEnabled: true,
+      });
+      const after = await me(secured.token);
+      expect(after.twoFactor).toBe(true);
+      expect(badgeKeys(await me(secured.token))).toContain('two_factor');
+    });
+
+    it('remembers the walkthrough per account', async () => {
+      const user = await ctx.user();
+      expect((await me(user.token)).tourDoneAt).toBeNull();
+      await ctx
+        .http()
+        .patch('/api/user/me/preferences')
+        .set(bearer(user.token))
+        .send({ tourDone: true })
+        .expect(200);
+      expect((await me(user.token)).tourDoneAt).toBeTruthy();
+      await ctx
+        .http()
+        .patch('/api/user/me/preferences')
+        .set(bearer(user.token))
+        .send({ tourDone: false })
+        .expect(200);
+      expect((await me(user.token)).tourDoneAt).toBeNull();
+    });
+
+    it('takes feedback from anyone; only admins read it', async () => {
+      const previous = process.env.ADMIN_EMAILS;
+      const admin = await ctx.user({ email: 'boss@example.test' });
+      process.env.ADMIN_EMAILS = 'boss@example.test';
+      try {
+        const user = await ctx.user({ email: 'fan@example.test' });
+        await ctx
+          .http()
+          .post('/api/feedback')
+          .send({
+            kind: 'bug',
+            message: 'Caret jumps on Safari',
+            page: '/typing/practice',
+            email: 'anon@example.test',
+          })
+          .expect(201);
+        await ctx
+          .http()
+          .post('/api/feedback')
+          .set(bearer(user.token))
+          .send({ kind: 'idea', message: 'Add a Dvorak lesson track' })
+          .expect(201);
+        await ctx
+          .http()
+          .post('/api/feedback')
+          .send({ kind: 'rant', message: 'hello there' })
+          .expect(400);
+
+        await ctx
+          .http()
+          .get('/api/feedback')
+          .set(bearer(user.token))
+          .expect(403);
+        const inbox = (
+          await ctx
+            .http()
+            .get('/api/feedback')
+            .set(bearer(admin.token))
+            .expect(200)
+        ).body.data;
+        expect(inbox.map((f: { kind: string }) => f.kind)).toEqual([
+          'idea',
+          'bug',
+        ]);
+        expect(inbox[0]).toMatchObject({ email: 'fan@example.test' });
+        expect(inbox[1]).toMatchObject({
+          email: 'anon@example.test',
+          page: '/typing/practice',
+        });
+        await ctx
+          .http()
+          .patch(`/api/feedback/${inbox[1].id}`)
+          .set(bearer(admin.token))
+          .send({ status: 'done' })
+          .expect(200);
+        const open = (
+          await ctx.http().get('/api/feedback').set(bearer(admin.token))
+        ).body.data;
+        expect(open).toHaveLength(1);
+      } finally {
+        if (previous === undefined) delete process.env.ADMIN_EMAILS;
+        else process.env.ADMIN_EMAILS = previous;
+      }
+    });
+  });
+
+  describe('actionable notifications', () => {
+    const list = async (token: string) =>
+      (await ctx.http().get('/api/notification').set(bearer(token)).expect(200))
+        .body.data as {
+        id: string;
+        kind: string;
+        action?: { type: string; state: string };
+      }[];
+    const act = (token: string, id: string, what: 'accept' | 'decline') =>
+      ctx.http().post(`/api/notification/${id}/${what}`).set(bearer(token));
+    const idOf = async (token: string) =>
+      (await ctx.http().get('/api/user/me').set(bearer(token))).body.data.id;
+
+    it('accepts or declines friend requests from the notification', async () => {
+      const [ann, ben, cat] = await Promise.all([
+        ctx.user(),
+        ctx.user(),
+        ctx.user(),
+      ]);
+      await handle(ann, 'ann_racer');
+      for (const from of [ben, cat]) {
+        await ctx
+          .http()
+          .post('/api/friend/request')
+          .set(bearer(from.token))
+          .send({ username: 'ann_racer' })
+          .expect(201);
+      }
+      const [fromCat, fromBen] = (await list(ann.token)).filter(
+        n => n.kind === 'friend_request',
+      );
+      expect(fromBen.action).toEqual({
+        type: 'friend_request',
+        state: 'pending',
+      });
+
+      // Someone else can't act on Ann's notification.
+      await act(ben.token, fromBen.id, 'accept').expect(404);
+
+      expect(
+        (await act(ann.token, fromBen.id, 'accept').expect(200)).body.data,
+      ).toMatchObject({ state: 'accepted' });
+      await act(ann.token, fromCat.id, 'decline').expect(200);
+      const after = await list(ann.token);
+      expect(after.find(n => n.id === fromBen.id)?.action?.state).toBe(
+        'accepted',
+      );
+      expect(after.find(n => n.id === fromCat.id)?.action?.state).toBe(
+        'declined',
+      );
+      const friends = (
+        await ctx.http().get('/api/friend').set(bearer(ann.token))
+      ).body.data;
+      expect(friends.friends).toHaveLength(1);
+      expect(friends.incoming).toHaveLength(0);
+    });
+
+    it('joins or declines race invites, and dismisses notifications', async () => {
+      const host = await ctx.user();
+      // Unverified: no Verified badge notification in their lists.
+      const [joiner, decliner] = await Promise.all([
+        ctx.user({ emailVerified: false }),
+        ctx.user({ emailVerified: false }),
+      ]);
+      const ids = [await idOf(joiner.token), await idOf(decliner.token)];
+      const race = (
+        await ctx
+          .http()
+          .post('/api/race')
+          .set(bearer(host.token))
+          .send({ template: 'classic', isPublic: false })
+          .expect(201)
+      ).body.data;
+      await ctx
+        .http()
+        .post(`/api/race/${race.id}/invite`)
+        .set(bearer(host.token))
+        .send({ userIds: ids })
+        .expect(201);
+
+      const [joinInvite] = await list(joiner.token);
+      expect(joinInvite.action).toEqual({
+        type: 'race_invite',
+        state: 'pending',
+      });
+      expect(
+        (await act(joiner.token, joinInvite.id, 'accept').expect(200)).body
+          .data,
+      ).toMatchObject({
+        state: 'joined',
+        targetUrl: `/typing/race/${race.id}`,
+      });
+      expect((await list(joiner.token))[0].action.state).toBe('joined');
+
+      const [declineInvite] = await list(decliner.token);
+      await act(decliner.token, declineInvite.id, 'decline').expect(200);
+      expect((await list(decliner.token))[0].action.state).toBe('declined');
+      const stored = await ctx.prisma.race.findUniqueOrThrow({
+        where: { id: race.id },
+      });
+      expect(stored.participants).toContain(ids[0]);
+      expect(stored.invitedUsers).not.toContain(ids[1]);
+
+      // Dismissed notifications are gone; other people's can't be touched.
+      await ctx
+        .http()
+        .delete(`/api/notification/${declineInvite.id}`)
+        .set(bearer(joiner.token))
+        .expect(200)
+        .expect(r => expect(r.body.data.dismissed).toBe(false));
+      await ctx
+        .http()
+        .delete(`/api/notification/${declineInvite.id}`)
+        .set(bearer(decliner.token))
+        .expect(200);
+      expect(await list(decliner.token)).toHaveLength(0);
+    });
+  });
+
   describe('stats, bests and live notifications', () => {
     it('serves public site stats with a podium', async () => {
       const fast = await ctx.user({ name: 'Fast' });
       const slow = await ctx.user({ name: 'Slow' });
+      let characters = 0;
       for (const [user, wpm] of [
         [fast, 120],
         [fast, 90],
         [slow, 40],
       ] as const) {
+        const body = practiceResult({ wpm, accuracy: 96 });
+        characters += body.charactersTotal;
         await ctx
           .http()
           .post('/api/result')
           .set(bearer(user.token))
-          .send(practiceResult({ wpm, rawWpm: wpm }))
+          .send(body)
           .expect(201);
       }
       const stats = (await ctx.http().get('/api/stats/public').expect(200)).body
@@ -684,7 +1353,7 @@ describe('Hudson API (e2e)', () => {
       // Live landing metrics.
       expect(stats).toMatchObject({
         testsToday: 3,
-        wordsTyped: 90, // 3 × 150 characters ÷ 5
+        wordsTyped: Math.round(characters / 5),
         fastestToday: { displayName: 'Fast', wpm: 120 },
         avgAccuracyToday: 96,
         languages: LANGUAGES.length,

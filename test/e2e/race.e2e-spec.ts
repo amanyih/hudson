@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Socket } from 'socket.io-client';
+import { practiceResult } from '../fixtures/practice-result';
 import {
   bearer,
   createTestContext,
@@ -14,8 +15,14 @@ type State = {
   status: string;
   text: string;
   host: { id: string };
+  quick?: boolean;
+  quickStartAt?: string | null;
   participants: {
     id: string;
+    ghost?: boolean;
+    profileName?: string;
+    displayName?: string;
+    position?: number;
     finished: boolean;
     connected: boolean;
     place: number | null;
@@ -23,6 +30,7 @@ type State = {
   rematchId: string | null;
   results: {
     userId: string;
+    ghost?: boolean;
     rank: number;
     wpm: number;
     accuracy: number;
@@ -601,6 +609,215 @@ describe('Races (e2e)', () => {
         [2, true],
       ],
     );
+  });
+
+  it('keeps what the server saw: a timeline, and corrections as a mistake floor', async () => {
+    const { race, hostSocket, guestSocket } = await lobby();
+    const running = await startAndRun(hostSocket, guestSocket, race.id);
+    // Two steps back (backspaces) the client then "forgets" to report.
+    for (const position of [4, 8, 6, 12, 10, 16]) {
+      await emit(hostSocket, 'race:progress', { raceId: race.id, position });
+      await new Promise(r => setTimeout(r, 260));
+    }
+    await emit(hostSocket, 'race:finish', {
+      raceId: race.id,
+      typedText: running.text,
+      mistakes: 0,
+    });
+    const saved = await ctx.prisma.raceResult.findFirstOrThrow({
+      where: { raceId: race.id, completionTime: { not: null } },
+    });
+    expect(saved.mistakes).toBe(2);
+    // Six samples plus the finish, as [ms, position] pairs.
+    expect(saved.timeline).toHaveLength(14);
+    expect(saved.timeline.filter((_, i) => i % 2 === 1)).toEqual([
+      4,
+      8,
+      6,
+      12,
+      10,
+      16,
+      Array.from(running.text).length,
+    ]);
+  });
+
+  it('a name picked in a lobby is for that race only', async () => {
+    const { guest, race, guestSocket } = await lobby();
+    const rename = (name: string, token = guest.token) =>
+      ctx
+        .http()
+        .patch(`/api/race/${race.id}/name`)
+        .set(bearer(token))
+        .send({ name });
+    const state = (await rename('  Speedy   McQueen ').expect(200)).body.data;
+    const me = state.participants.find(
+      (p: { id: string }) => p.id !== race.host.id,
+    );
+    expect(me).toMatchObject({
+      displayName: 'Speedy McQueen',
+      profileName: 'Guest',
+    });
+    // The profile keeps its name.
+    const profile = (
+      await ctx.http().get('/api/user/me').set(bearer(guest.token))
+    ).body.data;
+    expect(profile.UserData.displayName).toBe('Guest');
+    // Chat in this race uses the race name.
+    const sent = await emit<{ displayName: string }>(
+      guestSocket,
+      'race:message',
+      { raceId: race.id, content: 'gl hf' },
+    );
+    expect(sent.ok && sent.data.displayName).toBe('Speedy McQueen');
+    // Clearing it goes back to the profile name.
+    const reset = (await rename('').expect(200)).body.data;
+    expect(
+      reset.participants.find((p: { id: string }) => p.id !== race.host.id),
+    ).toMatchObject({ displayName: 'Guest' });
+    // Only racers in this race, and only before it starts.
+    const outsider = await ctx.user();
+    await rename('Nope', outsider.token).expect(403);
+  });
+
+  describe('quick race', () => {
+    const quick = (user: TestUser) =>
+      ctx
+        .http()
+        .post('/api/race/quick')
+        .set(bearer(user.token))
+        .send({})
+        .expect(201)
+        .then(res => res.body.data as State);
+
+    it('puts people who press it together into one lobby that starts sooner', async () => {
+      const [a, b, c] = await Promise.all([ctx.user(), ctx.user(), ctx.user()]);
+      // Pressed at the same moment: still one lobby.
+      const [first, second] = await Promise.all([quick(a), quick(b)]);
+      expect(second.id).toBe(first.id);
+      const third = await quick(c);
+      expect(third.id).toBe(first.id);
+      expect(third.quick).toBe(true);
+      expect(third.participants).toHaveLength(3);
+      // Pressing again doesn't make a second seat or lobby.
+      expect((await quick(a)).participants).toHaveLength(3);
+      const stored = await ctx.prisma.race.findUniqueOrThrow({
+        where: { id: first.id },
+      });
+      expect(stored.isPublic).toBe(true);
+      // A second racer moved the start up to "soon".
+      expect(stored.quickStartAt!.getTime()).toBeLessThanOrEqual(
+        Date.now() + 400,
+      );
+    });
+
+    it('starts by itself, filling seats with labelled ghosts of real runs', async () => {
+      // A verified typist's ranked practice run to replay.
+      const typist = await ctx.user({ name: 'Recorded Typist' });
+      await ctx
+        .http()
+        .post('/api/result')
+        .set(bearer(typist.token))
+        .send(practiceResult({ wpm: 70 }))
+        .expect(201);
+
+      const me = await ctx.user();
+      const lobby = await quick(me);
+      const socket = await ctx.socket(me.token);
+      const counting = waitFor<State>(
+        socket,
+        'race:state',
+        s => s.status === 'COUNTDOWN',
+        5_000,
+      );
+      expect((await emit(socket, 'race:watch', { raceId: lobby.id })).ok).toBe(
+        true,
+      );
+      const state = await counting;
+      const ghosts = state.participants.filter(p => p.ghost);
+      expect(ghosts).toHaveLength(1); // only one recording exists
+      expect(ghosts[0].id).toMatch(/^ghost-/);
+      expect(ghosts[0].displayName).toBe('Recorded Typist');
+
+      // The ghost moves during the race…
+      const moved = await waitFor<{
+        updates: { userId: string; position: number }[];
+      }>(
+        socket,
+        'race:progress-batch',
+        b => b.updates.some(u => u.userId === ghosts[0].id && u.position > 0),
+        5_000,
+      );
+      expect(moved).toBeTruthy();
+
+      // …but never gets a result or a win.
+      const running = await ctx.prisma.race.findUniqueOrThrow({
+        where: { id: lobby.id },
+      });
+      const done = waitFor<State>(
+        socket,
+        'race:state',
+        s => s.status === 'FINISHED',
+        5_000,
+      );
+      await emit(socket, 'race:finish', {
+        raceId: lobby.id,
+        typedText: running.text,
+      });
+      const final = await done;
+      // The ghost is ranked (it didn't finish in time here) beside the racer…
+      expect(final.results).toHaveLength(2);
+      expect(final.results[0]).toMatchObject({ rank: 1, isWinner: true });
+      expect(final.results[1]).toMatchObject({
+        userId: ghosts[0].id,
+        ghost: true,
+        rank: 2,
+        completionTime: null,
+        isWinner: false,
+      });
+      // …but nothing is saved for the typist it replays.
+      expect(
+        await ctx.prisma.raceResult.count({ where: { raceId: lobby.id } }),
+      ).toBe(1);
+    }, 20_000);
+
+    it('never uses the runs of typists who opted out of ghosts', async () => {
+      const typist = await ctx.user({ name: 'Private Typist' });
+      await ctx
+        .http()
+        .post('/api/result')
+        .set(bearer(typist.token))
+        .send(practiceResult({ wpm: 70 }))
+        .expect(201);
+      await ctx
+        .http()
+        .patch('/api/user/me/preferences')
+        .set(bearer(typist.token))
+        .send({ allowGhost: false })
+        .expect(200);
+
+      const me = await ctx.user();
+      const lobby = await quick(me);
+      const socket = await ctx.socket(me.token);
+      const counting = waitFor<State>(
+        socket,
+        'race:state',
+        s => s.status === 'COUNTDOWN',
+        5_000,
+      );
+      await emit(socket, 'race:watch', { raceId: lobby.id });
+      const state = await counting;
+      expect(state.participants.filter(p => p.ghost)).toHaveLength(0);
+    });
+
+    it('drops a quick lobby that everyone left', async () => {
+      const me = await ctx.user();
+      const lobby = await quick(me);
+      await new Promise(r => setTimeout(r, 1_200));
+      const stored = await ctx.prisma.race.findUniqueOrThrow({
+        where: { id: lobby.id },
+      });
+      expect(stored.status).toBe('CANCELLED');
+    });
   });
 
   it('ends at the deadline even if nobody finishes', async () => {

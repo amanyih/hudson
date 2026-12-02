@@ -25,6 +25,7 @@ export type TestUser = {
 
 type UserOverrides = Partial<Omit<TestUser, 'token'>> & {
   emailVerified?: boolean;
+  twoFactorEnabled?: boolean;
   isAnonymous?: boolean;
 };
 
@@ -97,6 +98,9 @@ export async function createTestContext(): Promise<TestContext> {
         email,
         name,
         emailVerified: overrides.emailVerified ?? true,
+        ...(overrides.twoFactorEnabled !== undefined
+          ? { twoFactorEnabled: overrides.twoFactorEnabled }
+          : {}),
         ...(overrides.isAnonymous ? { isAnonymous: true } : {}),
       });
       return { sub, email, name, token };
@@ -118,7 +122,7 @@ export async function createTestContext(): Promise<TestContext> {
     async reset() {
       sockets.splice(0).forEach(s => s.disconnect());
       await prisma.$executeRawUnsafe(
-        'TRUNCATE "Message", "RaceResult", "Race", "Notification", "UserAchievement", "Result", "Config", "UserData", "User" CASCADE',
+        'TRUNCATE "Message", "RaceResult", "Race", "Notification", "UserAchievement", "Result", "Config", "UserData", "User", "DailyChallenge", "DailyPlay", "Feedback" CASCADE',
       );
     },
     async close() {

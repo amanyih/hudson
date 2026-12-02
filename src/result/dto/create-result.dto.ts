@@ -64,6 +64,11 @@ export class CreateResultDto {
   @IsUUID()
   attemptId?: string;
 
+  /** kind = daily: which day's challenge this run was. */
+  @IsOptional()
+  @IsUUID()
+  dailyId?: string;
+
   // Anything faster than this is not human typing.
   @IsNumber()
   @Min(0)
@@ -135,10 +140,10 @@ export class CreateResultDto {
   @Max(1000)
   burst: number = 0;
 
-  @IsOptional()
+  /** Required: the server checks the speeds against these counts. */
   @ValidateNested()
   @Type(() => CharStatsDto)
-  charStats?: CharStatsDto;
+  charStats: CharStatsDto;
 
   @IsOptional()
   @IsArray()

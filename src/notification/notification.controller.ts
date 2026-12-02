@@ -1,13 +1,4 @@
-import {
-  Controller,
-  DefaultValuePipe,
-  Get,
-  Param,
-  ParseIntPipe,
-  ParseUUIDPipe,
-  Patch,
-  Query,
-} from '@nestjs/common';
+import { Controller, Get, Param, ParseUUIDPipe, Patch } from '@nestjs/common';
 import { User } from '@prisma/client';
 import { GetUser } from '../auth/decorator/get-user.decorator';
 import { NotificationService } from './notification.service';
@@ -15,17 +6,6 @@ import { NotificationService } from './notification.service';
 @Controller('notification')
 export class NotificationController {
   constructor(private readonly notificationService: NotificationService) {}
-
-  @Get()
-  list(
-    @GetUser() user: User,
-    @Query('limit', new DefaultValuePipe(25), ParseIntPipe) limit: number,
-  ) {
-    return this.notificationService.listForUser(
-      user.id,
-      Math.min(Math.max(limit, 1), 100),
-    );
-  }
 
   @Get('unread-count')
   unreadCount(@GetUser() user: User) {

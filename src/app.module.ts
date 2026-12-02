@@ -22,10 +22,13 @@ import { ResponseInterceptor } from './interceptors/response.interceptor';
 import { JwtGuard } from './auth/guard/jwt.guard';
 import { NotificationModule } from './notification/notification.module';
 import { ProgressModule } from './progress/progress.module';
+import { DailyModule } from './daily/daily.module';
 import { StatsModule } from './stats/stats.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { HealthController } from './health/health.controller';
 import { FriendModule } from './friend/friend.module';
+import { FeedbackModule } from './feedback/feedback.module';
+import { NotificationActionsModule } from './notification-actions/notification-actions.module';
 import { GrowthModule } from './growth/growth.module';
 
 @Module({
@@ -53,8 +56,11 @@ import { GrowthModule } from './growth/growth.module';
     DashboardModule,
     ConfigurationModule,
     RaceModule,
+    DailyModule,
     NotificationModule,
     FriendModule,
+    FeedbackModule,
+    NotificationActionsModule,
     GrowthModule,
   ],
   controllers: [HealthController],

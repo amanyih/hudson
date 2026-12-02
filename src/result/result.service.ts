@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -12,6 +13,9 @@ import { KeyStatsService } from '../stats/key-stats.service';
 import { PaginationDto } from '../shared/types/pagination.dto';
 import { CreateResultDto } from './dto/create-result.dto';
 import { LeaderboardQueryDto } from './dto/leaderboard-query.dto';
+import { publicTypist, rankedResult } from './ranked';
+import { DailyService } from '../daily/daily.service';
+import { checkPlausibility } from './result-plausibility';
 
 export type LeaderboardEntry = {
   rank: number;
@@ -34,6 +38,7 @@ export class ResultService {
     private progress: ProgressService,
     private keyStats: KeyStatsService,
     private notifications: NotificationService,
+    private daily: DailyService,
   ) {}
 
   async create(
@@ -41,6 +46,18 @@ export class ResultService {
     userId: string,
     { guest = false }: { guest?: boolean } = {},
   ) {
+    if (dto.kind === 'daily') {
+      await this.daily.checkResult(dto.dailyId, dto.mode, dto.submode);
+      if (!guest) await this.daily.recordPlay(userId, dto.dailyId);
+    } else {
+      delete dto.dailyId;
+    }
+    const verdict = checkPlausibility(dto);
+    if (verdict.rejected) {
+      throw new BadRequestException(
+        `Result rejected as implausible: ${verdict.rejected}`,
+      );
+    }
     const saved = await this.prisma.$transaction(async tx => {
       if (dto.attemptId) {
         const existing = await tx.result.findUnique({
@@ -61,6 +78,8 @@ export class ResultService {
           charStats: charStats ? { ...charStats } : undefined,
           keyStats: keyStats ?? undefined,
           bigramStats: bigramStats ?? undefined,
+          flagged: verdict.flag !== null,
+          flagReason: verdict.flag,
           userId,
         },
       });
@@ -104,7 +123,7 @@ export class ResultService {
       SELECT DISTINCT ON (r."mode", r."submode", r."testLanguage")
         r."mode", r."submode", r."testLanguage", r."wpm", r."accuracy", r."createdAt"
       FROM "Result" r
-      WHERE r."userId" = ${userId} AND r."kind" IN ('free', 'adaptive')
+      WHERE r."userId" = ${userId} AND ${rankedResult()}
       ORDER BY r."mode", r."submode", r."testLanguage", r."wpm" DESC, r."createdAt" ASC
     `;
   }
@@ -115,9 +134,9 @@ export class ResultService {
       Prisma.sql`r."mode" = ${q.mode}`,
       Prisma.sql`r."submode" = ${q.submode}`,
       Prisma.sql`r."testLanguage" = ${q.language}`,
-      Prisma.sql`r."kind" IN ('free', 'adaptive')`,
-      // Guests' (shared) results aren't ranked.
-      Prisma.sql`r."userId" NOT IN (SELECT "id" FROM "User" WHERE "isGuest")`,
+      rankedResult(),
+      // Guests and unverified accounts aren't ranked.
+      publicTypist(),
     ];
     if (q.punctuation !== undefined) {
       filters.push(Prisma.sql`r."punctuation" = ${q.punctuation}`);
@@ -202,6 +221,38 @@ export class ResultService {
     };
   }
 
+  /**
+   * A daily run on a share: the day, and if it was the typist's first run
+   * (the one that counts), where it placed, plus their daily streak.
+   */
+  private async dailyContext(result: Result) {
+    const [daily, first] = await Promise.all([
+      this.prisma.dailyChallenge.findUnique({
+        where: { id: result.dailyId },
+        select: { date: true, language: true },
+      }),
+      this.prisma.result.findFirst({
+        where: { dailyId: result.dailyId, userId: result.userId },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true },
+      }),
+    ]);
+    if (!daily) return null;
+    const counted = first?.id === result.id;
+    const [standing, streak] = await Promise.all([
+      this.daily.standing(result.dailyId, result.userId),
+      this.daily.streak(result.userId),
+    ]);
+    return {
+      date: daily.date,
+      language: daily.language,
+      counted,
+      rank: counted ? standing.rank : null,
+      entrants: standing.entrants,
+      streak: streak.current,
+    };
+  }
+
   async share(id: string, userId: string) {
     await this.findOwned(id, userId);
     await this.prisma.result.update({ where: { id }, data: { shared: true } });
@@ -248,6 +299,7 @@ export class ResultService {
     delete shared.attemptId;
     return {
       ...shared,
+      daily: result.dailyId ? await this.dailyContext(result) : null,
       best: faster === 0,
       by: {
         displayName:

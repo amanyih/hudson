@@ -14,10 +14,12 @@ import { GetUser } from '../auth/decorator/get-user.decorator';
 import { AuthService } from '../auth/auth.service';
 import { Public } from '../auth/decorator/public.decorator';
 import { ClaimGuestDto } from './dto/claim-guest.dto';
+import { UpdatePreferencesDto } from './dto/preferences.dto';
 import { InviteSearchDto } from './dto/search-user.dto';
 import { UpdateUsernameDto, UsernameQueryDto } from './dto/username.dto';
 import { GuestMergeService } from './guest-merge.service';
 import { UserService } from './user.service';
+import { ProgressService } from '../progress/progress.service';
 
 @Controller('user')
 export class UserController {
@@ -25,7 +27,14 @@ export class UserController {
     private readonly userService: UserService,
     private readonly auth: AuthService,
     private readonly guestMerge: GuestMergeService,
+    private readonly progress: ProgressService,
   ) {}
+
+  /** Per badge: how far along you are ({ current, target, earned }). */
+  @Get('me/badge-progress')
+  badgeProgress(@GetUser() user: User) {
+    return this.progress.badgeProgress(user.id);
+  }
 
   @Get('me')
   me(@GetUser() user: User) {
@@ -55,6 +64,18 @@ export class UserController {
   @Delete('me')
   remove(@GetUser() user: User) {
     return this.userService.remove(user.id);
+  }
+
+  /** Notification groups to mute, and whether your runs may be ghosts. */
+  @Patch('me/preferences')
+  updatePreferences(@Body() dto: UpdatePreferencesDto, @GetUser() user: User) {
+    return this.userService.updatePreferences(user.id, dto);
+  }
+
+  /** Everything kept about you, as JSON. */
+  @Get('me/export')
+  exportData(@GetUser() user: User) {
+    return this.userService.exportData(user.id);
   }
 
   /**

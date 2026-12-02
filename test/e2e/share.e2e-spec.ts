@@ -1,21 +1,6 @@
 import { randomUUID } from 'crypto';
 import { bearer, createTestContext, TestContext } from './helpers';
-
-const practiceResult = (overrides: Record<string, unknown> = {}) => ({
-  wpm: 60,
-  rawWpm: 64,
-  accuracy: 96,
-  charactersTotal: 150,
-  mode: 'TIME',
-  submode: 30,
-  punctuation: false,
-  numbers: false,
-  testLanguage: 'english',
-  keySpacing: [120, 130],
-  keyDuration: [],
-  duration: 30_000,
-  ...overrides,
-});
+import { practiceResult } from '../fixtures/practice-result';
 
 describe('Shared results (e2e)', () => {
   let ctx: TestContext;

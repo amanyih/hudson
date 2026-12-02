@@ -1,18 +1,17 @@
 import { randomInt } from 'node:crypto';
 import { Prisma, PrismaClient } from '@prisma/client';
 
-export const USERNAME_PATTERN = /^[a-z0-9_]{3,20}$/;
+/** Handles: 5–20 lowercase letters, numbers or underscores. */
+export const USERNAME_PATTERN = /^[a-z0-9_]{5,20}$/;
+export const USERNAME_RULE =
+  'Usernames are 5–20 lowercase letters, numbers or underscores';
 
 /** Words a user can't take as their handle. */
 const RESERVED = new Set([
   'admin',
   'administrator',
-  'api',
   'mcqueen',
-  'me',
   'moderator',
-  'null',
-  'root',
   'settings',
   'support',
   'system',
@@ -27,32 +26,46 @@ export function isValidUsername(value: string) {
   return USERNAME_PATTERN.test(value) && !RESERVED.has(value);
 }
 
-/** Turns a display name or email local part into a handle-shaped slug. */
-export function slugify(value: string) {
-  const slug = value
-    .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9_]+/g, '_')
-    .replace(/^_+/, '')
-    .slice(0, 15) // leaves room for a `_1234` suffix
-    .replace(/_+$/, '');
-  return slug.length >= 3 && !RESERVED.has(slug) ? slug : '';
+/*
+ * Reddit-style handles: adjective_noun_1234. Nothing about the person
+ * (name, email) goes into them, so a handle never reveals an address.
+ * Words are at most 6 letters, so even the 6-digit fallback fits 20.
+ */
+const ADJECTIVES = (
+  'agile amber bold brave brisk bright calm clever cosmic crisp ' +
+  'daring deft eager early easy epic fast fierce fleet fluent frosty ' +
+  'gentle glad golden grand happy hasty honest humble jolly keen kind ' +
+  'lively lucky lunar mellow merry mighty modest neat nimble noble ' +
+  'polar proud quick quiet rapid ready royal rustic shiny silent ' +
+  'silver sleek smooth snappy solar speedy steady sunny swift tidy ' +
+  'turbo vivid warm wild wise witty zesty'
+).split(' ');
+
+const NOUNS = (
+  'badger beacon bison canyon comet condor cougar coyote crane dingo ' +
+  'eagle ember falcon ferret finch fox gecko glider heron hornet ' +
+  'husky ibis jaguar koala lemur lynx magpie marlin meteor ocelot ' +
+  'orca osprey otter panda pebble pigeon piston puffin quasar raven ' +
+  'rocket spark stoat swift tiger toucan turbo walrus weasel whale ' +
+  'wombat yak zebra zephyr'
+).split(' ');
+
+const pick = (words: string[]) => words[randomInt(words.length)];
+
+/** A random handle, e.g. `brave_otter_4821` (always 5–20 characters). */
+export function randomUsername(digits = 4) {
+  const min = 10 ** (digits - 1);
+  return `${pick(ADJECTIVES)}_${pick(NOUNS)}_${randomInt(min, min * 10)}`;
 }
 
 type Db = Pick<PrismaClient, 'user'> | Prisma.TransactionClient;
 
 /**
- * Finds a free username derived from the given names, falling back to
- * `racer_1234`. Uniqueness is still enforced by the DB index, so callers
- * retry on P2002.
+ * A free random handle. Uniqueness is still enforced by the DB index, so
+ * callers retry on P2002.
  */
-export async function generateUsername(db: Db, ...sources: string[]) {
-  const base = sources.map(slugify).find(Boolean) || 'racer';
-  const candidates = [
-    base,
-    ...Array.from({ length: 6 }, () => `${base}_${randomInt(1000, 10000)}`),
-  ];
+export async function generateUsername(db: Db) {
+  const candidates = Array.from({ length: 8 }, () => randomUsername());
   const taken = new Set(
     (
       await db.user.findMany({
@@ -61,8 +74,5 @@ export async function generateUsername(db: Db, ...sources: string[]) {
       })
     ).map(u => u.username),
   );
-  return (
-    candidates.find(c => !taken.has(c)) ??
-    `${base}_${randomInt(100000, 1000000)}`
-  );
+  return candidates.find(c => !taken.has(c)) ?? randomUsername(6);
 }
