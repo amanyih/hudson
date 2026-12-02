@@ -1,11 +1,10 @@
+import { IsInt, IsOptional, Min } from 'class-validator';
 import {
   Controller,
-  DefaultValuePipe,
   Delete,
   Get,
   HttpCode,
   Param,
-  ParseIntPipe,
   ParseUUIDPipe,
   Post,
   Query,
@@ -19,6 +18,14 @@ import { NotificationActionsService } from './notification-actions.service';
  * Notifications you can act on in place: the list (with each one's live
  * action state), accept / decline, and dismiss.
  */
+/** ?limit: how many to list (25 by default; more than 100 lists 100). */
+class NotificationListQueryDto {
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  limit: number = 25;
+}
+
 @Controller('notification')
 export class NotificationActionsController {
   constructor(
@@ -27,11 +34,8 @@ export class NotificationActionsController {
   ) {}
 
   @Get()
-  list(
-    @GetUser() user: User,
-    @Query('limit', new DefaultValuePipe(25), ParseIntPipe) limit: number,
-  ) {
-    return this.actions.list(user.id, Math.min(Math.max(limit, 1), 100));
+  list(@GetUser() user: User, @Query() query: NotificationListQueryDto) {
+    return this.actions.list(user.id, Math.min(query.limit, 100));
   }
 
   @Post(':id/accept')
