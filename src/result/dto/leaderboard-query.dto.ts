@@ -10,12 +10,25 @@ import {
 } from 'class-validator';
 import { LANGUAGES, MODE } from '../../shared/types/types.config';
 
-const toBoolean = ({ value }: { value: unknown }) =>
-  value === 'true' || value === true
+/**
+ * Query flags arrive as strings. Read the raw value (`obj[key]`): the global
+ * implicit conversion has already turned any non-empty string, "false"
+ * included, into `true` by the time `value` gets here.
+ */
+const toBoolean = ({
+  obj,
+  key,
+}: {
+  obj: Record<string, unknown>;
+  key: string;
+}) => {
+  const raw = obj[key];
+  return raw === 'true' || raw === true
     ? true
-    : value === 'false' || value === false
+    : raw === 'false' || raw === false
       ? false
-      : value;
+      : raw;
+};
 
 export class LeaderboardQueryDto {
   @IsEnum(MODE)
