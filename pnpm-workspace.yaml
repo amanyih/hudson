@@ -3,3 +3,10 @@ allowBuilds:
   '@prisma/client': true
   '@prisma/engines': true
   prisma: true
+
+# Security fixes for packages pinned by dependencies (remove once they update):
+# ws via the socket.io test client and glob via
+# the Nest CLI (development tools only).
+overrides:
+  "ws@>=8.0.0 <8.23.0": "^8.23.0"
+  "@nestjs/cli>glob": "^14.0.6"
