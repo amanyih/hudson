@@ -702,26 +702,7 @@ describe('Live racing', () => {
         .expect(201)
         .then(res => res.body.data as State);
 
-    it('puts people who press it together into one lobby that starts sooner', async () => {
-      const [a, b, c] = await Promise.all([racer(), racer(), racer()]);
-      // Pressed at the same moment: still one lobby.
-      const [first, second] = await Promise.all([quick(a), quick(b)]);
-      expect(second.id).toBe(first.id);
-      const third = await quick(c);
-      expect(third.id).toBe(first.id);
-      expect(third.quick).toBe(true);
-      expect(third.participants).toHaveLength(3);
-      // Pressing again doesn't make a second seat or lobby.
-      expect((await quick(a)).participants).toHaveLength(3);
-      const stored = await app().prisma.race.findUniqueOrThrow({
-        where: { id: first.id },
-      });
-      expect(stored.isPublic).toBe(true);
-      // A second racer moved the start up to "soon".
-      expect(stored.quickStartAt!.getTime()).toBeLessThanOrEqual(
-        Date.now() + 400,
-      );
-    });
+    // Joining a lobby together: quick-lobby.spec.ts (needs real join timing).
 
     it('starts by itself, filling seats with labelled ghosts of real runs', async () => {
       // A verified typist's ranked practice run to replay.
