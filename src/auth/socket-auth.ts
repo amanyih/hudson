@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { Socket } from 'socket.io';
+import { telemetry } from '../telemetry/metrics';
 import { AuthService } from './auth.service';
 
 const logger = new Logger('Socket');
@@ -15,19 +16,23 @@ const logger = new Logger('Socket');
 export function socketAuth(auth: AuthService) {
   return async (socket: Socket, next: (err?: Error) => void) => {
     const namespace = socket.nsp.name;
+    const reject = (reason: string) => {
+      logger.debug({ namespace, reason }, 'Socket rejected');
+      telemetry.socketRejected(namespace, reason);
+    };
     const header = socket.handshake.headers.authorization;
     const token =
       socket.handshake.auth?.token ??
       (header?.startsWith('Bearer ') ? header.slice(7) : undefined);
     if (!token) {
-      logger.debug({ namespace, reason: 'missing-token' }, 'Socket rejected');
+      reject('missing-token');
       return next(new Error('Unauthorized'));
     }
     try {
       const user = await auth.verifyBetterAuthToken(token);
       socket.data = { ...socket.data, user: { id: user.id } };
     } catch {
-      logger.debug({ namespace, reason: 'invalid-token' }, 'Socket rejected');
+      reject('invalid-token');
       return next(new Error('Unauthorized'));
     }
     const context = {

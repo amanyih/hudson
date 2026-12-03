@@ -6,6 +6,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { PrismaClient } from '@prisma/client';
 import { Config, DatabaseConfig } from '../shared/types/config.type';
+import { traceQueries } from '../telemetry/prisma-tracing';
 
 @Injectable()
 export class PrismaService
@@ -21,6 +22,7 @@ export class PrismaService
         },
       },
     });
+    this.$use(traceQueries);
   }
 
   async onModuleInit() {

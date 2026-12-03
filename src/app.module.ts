@@ -29,11 +29,13 @@ import { FeedbackModule } from './feedback/feedback.module';
 import { NotificationActionsModule } from './notification-actions/notification-actions.module';
 import { GrowthModule } from './growth/growth.module';
 import { LoggingModule } from './logging/logging.module';
+import { TelemetryModule } from './telemetry/telemetry.module';
 import { HealthModule } from './health/health.module';
 
 @Module({
   imports: [
     LoggingModule,
+    TelemetryModule,
     // Per-IP request budget; tune with RATE_LIMIT_PER_MINUTE.
     ThrottlerModule.forRoot([
       {

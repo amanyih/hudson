@@ -7,6 +7,7 @@ import {
   NotFoundException,
   OnApplicationBootstrap,
   OnModuleDestroy,
+  OnModuleInit,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
@@ -49,6 +50,12 @@ import { rankedResult, publicTypist } from '../result/ranked';
 import { GrowthService, NEW_RACER_MS } from '../growth/growth.service';
 import { RACE_TEMPLATES } from './race-templates';
 import { RaceTextService } from './race-text.service';
+import { errorReporter } from '../telemetry/errors';
+import { inSpan } from '../telemetry/tracing';
+import { RaceKind, telemetry } from '../telemetry/metrics';
+
+const kindOf = (race: { quick: boolean }): RaceKind =>
+  race.quick ? 'quick' : 'custom';
 
 /** Lobbies nobody started within this long drop out of lists and counts. */
 const STALE_LOBBY_MS = 2 * 60 * 60 * 1000;
@@ -167,7 +174,9 @@ export interface RaceServiceEvents {
 }
 
 @Injectable()
-export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
+export class RaceService
+  implements OnApplicationBootstrap, OnModuleInit, OnModuleDestroy
+{
   private readonly logger = new Logger(RaceService.name);
   readonly events = new EventEmitter<RaceServiceEvents>();
 
@@ -215,8 +224,41 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   onModuleDestroy() {
+    this.stopObserving?.();
     for (const handles of this.timers.values()) handles.forEach(clearTimeout);
     this.timers.clear();
+  }
+
+  private stopObserving?: () => void;
+
+  /** Open races by status, sampled when metrics are collected. */
+  onModuleInit() {
+    this.stopObserving = telemetry.observeRaces(async () => {
+      const rows = await this.prisma.race.groupBy({
+        by: ['status'],
+        where: {
+          status: {
+            in: [RaceStatus.WAITING, RaceStatus.COUNTDOWN, RaceStatus.RUNNING],
+          },
+        },
+        _count: { _all: true },
+      });
+      // Every open status, zeros included, so "no races" is a value.
+      return {
+        [RaceStatus.WAITING]: 0,
+        [RaceStatus.COUNTDOWN]: 0,
+        [RaceStatus.RUNNING]: 0,
+        ...Object.fromEntries(rows.map(r => [r.status, r._count._all])),
+      };
+    });
+  }
+
+  /** A timer's work failed: nobody is waiting on it, so log and report. */
+  private timerFailed(raceId: string, what: string) {
+    return (error: unknown) => {
+      this.logger.error({ err: error, raceId }, what);
+      errorReporter.capture(error, { source: 'race-timer', raceId });
+    };
   }
 
   private schedule(race: Race) {
@@ -227,12 +269,9 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       handles.push(
         setTimeout(
           () =>
-            void this.autoStart(race.id).catch(error =>
-              this.logger.error(
-                { err: error, raceId: race.id },
-                'Auto-starting race failed',
-              ),
-            ),
+            void inSpan('race.auto-start', { 'race.id': race.id }, () =>
+              this.autoStart(race.id),
+            ).catch(this.timerFailed(race.id, 'Auto-starting race failed')),
           Math.max(0, race.quickStartAt.getTime() - now),
         ),
       );
@@ -249,12 +288,9 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       handles.push(
         setTimeout(
           () =>
-            void this.begin(race.id).catch(error =>
-              this.logger.error(
-                { err: error, raceId: race.id },
-                'Starting race failed',
-              ),
-            ),
+            void inSpan('race.begin', { 'race.id': race.id }, () =>
+              this.begin(race.id),
+            ).catch(this.timerFailed(race.id, 'Starting race failed')),
           Math.max(0, race.startTime.getTime() - now),
         ),
       );
@@ -263,12 +299,9 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       handles.push(
         setTimeout(
           () =>
-            void this.finalize(race.id).catch(error =>
-              this.logger.error(
-                { err: error, raceId: race.id },
-                'Finalizing race failed',
-              ),
-            ),
+            void inSpan('race.finalize', { 'race.id': race.id }, () =>
+              this.finalize(race.id),
+            ).catch(this.timerFailed(race.id, 'Finalizing race failed')),
           Math.max(0, race.endsAt.getTime() - now + DEADLINE_GRACE_MS),
         ),
       );
@@ -1030,6 +1063,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       },
     });
     if (!count) throw new BadRequestException('Race has already started');
+    telemetry.raceStarted(kindOf(race));
 
     const updated = await this.findRace(raceId);
     this.schedule(updated);
@@ -1110,6 +1144,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
     );
     const raw = typed.length / 5 / (completionTime / 60_000);
     if (raw > this.raceConfig.maxWpm) {
+      telemetry.raceFinishRejected('implausible');
       throw new BadRequestException('Result rejected as implausible');
     }
     // The server saw at least this many corrections, whatever the client says.
@@ -1173,9 +1208,11 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
     // reloading browser a moment to reconnect first.
     setTimeout(() => {
       if (this.isConnected(raceId, userId)) return;
-      void this.finalizeIfDone(raceId).catch(error => {
+      void inSpan('race.finalize-after-disconnect', { 'race.id': raceId }, () =>
+        this.finalizeIfDone(raceId),
+      ).catch(error => {
         if (error instanceof NotFoundException) return; // race was deleted
-        this.logger.error({ err: error, raceId }, 'Finalizing race failed');
+        this.timerFailed(raceId, 'Finalizing race failed')(error);
       });
     }, this.raceConfig.reconnectGraceMs).unref();
   }
@@ -1212,6 +1249,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
    */
   async finalize(raceId: string): Promise<boolean> {
     let participants: string[] = [];
+    let finished: { kind: RaceKind; startedAt: number } | undefined;
     const done = await this.prisma.$transaction(async tx => {
       const { count } = await tx.race.updateMany({
         where: { id: raceId, status: RaceStatus.RUNNING },
@@ -1221,6 +1259,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
 
       const race = await tx.race.findUniqueOrThrow({ where: { id: raceId } });
       participants = race.participants;
+      finished = { kind: kindOf(race), startedAt: race.startTime.getTime() };
       // The winner is decided by the race's rule (see race-scoring.ts).
       const finishers = await tx.raceResult.findMany({
         where: { raceId, completionTime: { not: null } },
@@ -1385,6 +1424,12 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       return true;
     });
 
+    if (done && finished) {
+      telemetry.raceFinished(
+        finished.kind,
+        Math.max(0, Date.now() - finished.startedAt) / 1000,
+      );
+    }
     if (done) {
       this.forget(raceId);
       this.events.emit('state', raceId);

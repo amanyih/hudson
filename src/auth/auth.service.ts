@@ -13,6 +13,7 @@ import { UserSelect } from '../user/dto/user.response.dto';
 import { generateUsername } from '../user/username';
 import { ProgressService } from '../progress/progress.service';
 import { NotificationService } from '../notification/notification.service';
+import { telemetry } from '../telemetry/metrics';
 import { JWKS, JwksResolver } from './jwks.provider';
 
 type BetterAuthPayload = JWTPayload & {
@@ -99,6 +100,7 @@ export class AuthService {
     } catch (error) {
       if (!(error instanceof joseErrors.JOSEError)) {
         // Network failure fetching the JWKS, etc.
+        telemetry.jwksFailed();
         this.logger.warn(
           { err: error },
           'Token verification failed (signing keys unreachable?)',

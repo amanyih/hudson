@@ -7,6 +7,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { errorReporter } from '../telemetry/errors';
 
 /** Maps known Prisma request errors to HTTP semantics. */
 const PRISMA_STATUS: Record<string, [HttpStatus, string]> = {
@@ -31,6 +32,13 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     const request = ctx.getRequest();
     const [status, message] = this.describe(exception);
     this.log(status, exception, `${request.method} ${request.url} ${status}`);
+    if (status >= 500) {
+      errorReporter.capture(exception, {
+        source: 'http',
+        requestId: request.id,
+        userId: request.user?.id,
+      });
+    }
 
     response.status(status).json({
       success: false,

@@ -3,6 +3,7 @@ import { Writable } from 'node:stream';
 import pino from 'pino';
 import { describe, expect, it } from 'vitest';
 import {
+  logDestination,
   logOptionsFromEnv,
   pinoHttpOptions,
   REDACT_PATHS,
@@ -13,7 +14,17 @@ describe('logOptionsFromEnv', () => {
     expect(logOptionsFromEnv({ NODE_ENV: 'production' })).toEqual({
       level: 'info',
       pretty: false,
+      exportLogs: false,
     });
+  });
+
+  it('ships logs over OTLP when telemetry is configured', () => {
+    expect(
+      logOptionsFromEnv({
+        NODE_ENV: 'production',
+        OTEL_EXPORTER_OTLP_ENDPOINT: 'http://collector:4318',
+      }).exportLogs,
+    ).toBe(true);
   });
 
   it('pretty-prints in development', () => {
@@ -140,13 +151,43 @@ describe('pinoHttpOptions', () => {
     const level = options.customLogLevel as () => string;
     expect(level()).toBe('info');
   });
+});
 
-  it('only pretty-prints to stdout in development', () => {
-    expect(
-      pinoHttpOptions({ level: 'info', pretty: true }).transport,
-    ).toMatchObject({
-      target: 'pino-pretty',
+describe('logDestination', () => {
+  const sink = () => {
+    let out = '';
+    const stream = new Writable({
+      write(chunk, _e, done) {
+        out += chunk;
+        done();
+      },
     });
-    expect(options.transport).toBeUndefined();
+    return { stream, text: () => out };
+  };
+
+  it('writes to the given stream only, when not exporting', () => {
+    const { stream } = sink();
+    expect(logDestination({ level: 'info', pretty: false, stream })).toBe(
+      stream,
+    );
+  });
+
+  it('writes to both the local stream and OTLP when exporting', () => {
+    const { stream, text } = sink();
+    const destination = logDestination({
+      level: 'info',
+      pretty: false,
+      stream,
+      exportLogs: true,
+    });
+    expect(destination).not.toBe(stream);
+    pino({}, destination).info('hello');
+    expect(JSON.parse(text()).msg).toBe('hello');
+  });
+
+  it('pretty-prints in development', () => {
+    const destination = logDestination({ level: 'info', pretty: true });
+    expect(destination).not.toBe(process.stdout);
+    expect(typeof destination.write).toBe('function');
   });
 });

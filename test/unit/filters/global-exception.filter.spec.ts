@@ -11,6 +11,7 @@ import {
 import { Prisma } from '@prisma/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GlobalExceptionFilter } from '../../../src/filters/global-exception.filter';
+import { errorReporter } from '../../../src/telemetry/errors';
 
 function hostFor(request: object) {
   const response = {
@@ -34,15 +35,22 @@ function hostFor(request: object) {
   return { host, response };
 }
 
-const request = { method: 'GET', url: '/api/thing', id: 'req-1' };
+const request = {
+  method: 'GET',
+  url: '/api/thing',
+  id: 'req-1',
+  user: { id: 'user-1', email: 'a@b.test' },
+};
 
 describe('GlobalExceptionFilter', () => {
   const filter = new GlobalExceptionFilter();
   let error: ReturnType<typeof vi.spyOn>;
   let warn: ReturnType<typeof vi.spyOn>;
   let debug: ReturnType<typeof vi.spyOn>;
+  let report: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
+    report = vi.spyOn(errorReporter, 'capture').mockReturnValue(undefined);
     error = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
     warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
     debug = vi.spyOn(Logger.prototype, 'debug').mockImplementation(() => {});
@@ -74,6 +82,26 @@ describe('GlobalExceptionFilter', () => {
     expect(error).toHaveBeenCalledTimes(1);
     expect(error).toHaveBeenCalledWith({ err: boom }, 'GET /api/thing 500');
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('reports our own failures with the request id and user id', () => {
+    const boom = new Error('boom');
+    handle(boom);
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(report).toHaveBeenCalledWith(boom, {
+      source: 'http',
+      requestId: 'req-1',
+      userId: 'user-1',
+    });
+  });
+
+  it.each([
+    ['401', new UnauthorizedException()],
+    ['404', new NotFoundException()],
+    ['429', new HttpException('Too many', HttpStatus.TOO_MANY_REQUESTS)],
+  ])('never reports %s client errors', (_, exception) => {
+    handle(exception);
+    expect(report).not.toHaveBeenCalled();
   });
 
   it('wraps thrown non-errors so the log still has a stack', () => {

@@ -12,6 +12,12 @@ import type { TestProject } from 'vitest/node';
 
 export const WORKERS = 4;
 
+/**
+ * For the API run as its own process (telemetry/export.spec.ts), so it
+ * never shares a worker's database while that worker's tests reset it.
+ */
+export const PROCESS_DATABASE = 'hudson_process';
+
 declare module 'vitest' {
   export interface ProvidedContext {
     /** Server URL without a database name, e.g. postgresql://u:p@host:port */
@@ -33,7 +39,11 @@ export default async function setup(project: TestProject) {
   prisma('migrate', 'deploy');
   prisma('db', 'seed');
 
-  for (let worker = 1; worker <= WORKERS; worker++) {
+  const databases = [
+    ...Array.from({ length: WORKERS }, (_, i) => `hudson_${i + 1}`),
+    PROCESS_DATABASE,
+  ];
+  for (const database of databases) {
     await container.exec([
       'psql',
       '-U',
@@ -41,7 +51,7 @@ export default async function setup(project: TestProject) {
       '-d',
       'postgres',
       '-c',
-      `CREATE DATABASE hudson_${worker} TEMPLATE hudson_template`,
+      `CREATE DATABASE ${database} TEMPLATE hudson_template`,
     ]);
   }
   project.provide('postgresUrl', server);

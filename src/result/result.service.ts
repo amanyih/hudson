@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { telemetry } from '../telemetry/metrics';
 import { Prisma, Result } from '@prisma/client';
 import { NotificationService } from '../notification/notification.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -54,6 +55,7 @@ export class ResultService {
     }
     const verdict = checkPlausibility(dto);
     if (verdict.rejected) {
+      telemetry.resultRejected(verdict.rejected);
       throw new BadRequestException(
         `Result rejected as implausible: ${verdict.rejected}`,
       );
@@ -96,6 +98,8 @@ export class ResultService {
       const newBadges = await this.progress.refreshWithin(tx, userId);
       return { ...result, newBadges };
     });
+    telemetry.resultSaved(dto.kind ?? 'free', guest);
+    if (verdict.flag) telemetry.resultFlagged(verdict.flag);
     if (saved.newBadges.length) this.notifications.ping([userId]);
     return saved;
   }

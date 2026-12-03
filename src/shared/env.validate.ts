@@ -2,6 +2,7 @@ import { Transform, plainToInstance } from 'class-transformer';
 import {
   IsEnum,
   IsIn,
+  IsUrl,
   IsNotEmpty,
   IsNumber,
   IsOptional,
@@ -41,6 +42,23 @@ class EnvironmentVariables {
   @IsOptional()
   @IsIn(LOG_LEVELS)
   LOG_LEVEL?: string;
+
+  /** Error reports go to Sentry when set. */
+  @IsOptional()
+  @IsUrl({ require_tld: false, protocols: ['https', 'http'] })
+  SENTRY_DSN?: string;
+
+  @IsOptional()
+  SENTRY_ENVIRONMENT?: string;
+
+  /** Telemetry (OTLP) collector; telemetry is off when unset. */
+  @IsOptional()
+  @IsUrl({ require_tld: false, protocols: ['https', 'http'] })
+  OTEL_EXPORTER_OTLP_ENDPOINT?: string;
+
+  /** The commit the image was built from; tags telemetry and errors. */
+  @IsOptional()
+  GIT_SHA?: string;
 }
 
 export function validate(config: Record<string, unknown>) {

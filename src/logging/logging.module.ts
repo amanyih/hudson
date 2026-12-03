@@ -1,7 +1,9 @@
 import { IncomingMessage, ServerResponse } from 'node:http';
 import { LoggerModule } from 'nestjs-pino';
-import { DestinationStream, Level, LevelWithSilent } from 'pino';
+import pino, { DestinationStream, Level, LevelWithSilent } from 'pino';
 import { Options } from 'pino-http';
+import { otelLogStream } from '../telemetry/log-export';
+import { logExportEnabled } from '../telemetry/sdk';
 
 /** Overridable in tests (`overrideProvider(LOG_OPTIONS)`) to capture logs. */
 export const LOG_OPTIONS = Symbol('LOG_OPTIONS');
@@ -12,6 +14,8 @@ export type LogOptions = {
   pretty: boolean;
   /** Where lines go; stdout when omitted. */
   stream?: DestinationStream;
+  /** Also ship lines over OTLP (when telemetry is on). */
+  exportLogs?: boolean;
 };
 
 export const LOG_LEVELS: LevelWithSilent[] = [
@@ -30,6 +34,7 @@ export function logOptionsFromEnv(env = process.env): LogOptions {
   return {
     level: (env.LOG_LEVEL as LevelWithSilent) || fallback,
     pretty: environment === 'development',
+    exportLogs: logExportEnabled(env),
   };
 }
 
@@ -81,11 +86,25 @@ export function pinoHttpOptions(
     customErrorMessage: (req, res) =>
       `${req.method} ${req.url} ${res.statusCode}`,
     autoLogging: { ignore: isProbe },
-    transport:
-      options.pretty && !options.stream
-        ? { target: 'pino-pretty', options: { singleLine: true } }
-        : undefined,
   };
+}
+
+/** stdout (pretty in development), plus OTLP when telemetry is on. */
+export function logDestination(options: LogOptions): DestinationStream {
+  const local =
+    options.stream ??
+    (options.pretty
+      ? // Development only (a dev dependency): loaded when needed.
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        (require('pino-pretty') as typeof import('pino-pretty'))({
+          singleLine: true,
+        })
+      : pino.destination(1));
+  if (!options.exportLogs) return local;
+  return pino.multistream([
+    { level: 'trace', stream: local },
+    { level: 'trace', stream: otelLogStream() },
+  ]);
 }
 
 /** Structured JSON logs (pino) for Nest's Logger and every HTTP request. */
@@ -93,8 +112,6 @@ export const LoggingModule = LoggerModule.forRootAsync({
   providers: [{ provide: LOG_OPTIONS, useFactory: () => logOptionsFromEnv() }],
   inject: [LOG_OPTIONS],
   useFactory: (options: LogOptions) => ({
-    pinoHttp: options.stream
-      ? [pinoHttpOptions(options), options.stream]
-      : pinoHttpOptions(options),
+    pinoHttp: [pinoHttpOptions(options), logDestination(options)],
   }),
 });

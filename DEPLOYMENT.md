@@ -39,6 +39,30 @@ logged once at `error` with their stack. Rejected sign-ins and rate limits are
 logged at `warn`, and other client errors and socket connects at `debug`.
 Emails, tokens, cookies and headers are never logged.
 
+## Telemetry and error reports
+
+Both are off until configured, so nothing leaves the server by default.
+
+- **Traces, metrics and logs** use OpenTelemetry and its standard settings:
+  set `OTEL_EXPORTER_OTLP_ENDPOINT` (and `OTEL_EXPORTER_OTLP_HEADERS` for a
+  hosted backend's credentials). Requests continue the caller's W3C
+  `traceparent`. Database queries appear as `prisma <Model>.<operation>` spans,
+  and race timers are traced as `race.*`. Log lines carry `trace_id`/`span_id`
+  and are shipped over OTLP too (`OTEL_LOGS_EXPORTER=none` keeps them on stdout
+  only). Metrics include HTTP latency (`http.server.request.duration`), runtime
+  health (`nodejs.eventloop.*`, `v8js.*`) and game metrics under `hudson.*`
+  (races by status, starts, finishes and durations, refused finishes, saved,
+  refused and flagged results, open and refused sockets, signing-key
+  failures). `OTEL_METRICS_EXPORTER=prometheus` serves them for scraping
+  instead. Sample traces with `OTEL_TRACES_SAMPLER=parentbased_traceidratio`
+  and `OTEL_TRACES_SAMPLER_ARG`. Switch everything off with
+  `OTEL_SDK_DISABLED=true`.
+- **Error reports** go to Sentry when `SENTRY_DSN` is set. These are server
+  errors, socket handler and race timer crashes, and uncaught exceptions,
+  tagged with `request_id` and `trace_id`. A report names the user by id only,
+  without request data or emails.
+- `GIT_SHA` names the build in both: `service.version` and the Sentry release.
+
 ## Required release checks
 
 ```sh
