@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { setUpApp } from '../../support/app';
-import { StatsService } from '../../../src/stats/stats.service';
 import { createUser } from '../../factories/user';
 import { saveResult } from '../../factories/result';
 import { storeFinishedRace } from '../../factories/race';
@@ -8,12 +7,10 @@ import { storeFinishedRace } from '../../factories/race';
 /** The landing page's live numbers. */
 describe('GET /api/stats/public', () => {
   const app = setUpApp();
-  const stats = async () => {
-    // The numbers are cached for 10 seconds; each test wants fresh ones.
-    (app().get(StatsService) as unknown as { cache?: unknown }).cache =
-      undefined;
-    return (await app().http().get('/api/stats/public').expect(200)).body.data;
-  };
+  // Caching is off in tests (PUBLIC_CACHE_MS=0); public-cache.spec.ts
+  // covers it.
+  const stats = async () =>
+    (await app().http().get('/api/stats/public').expect(200)).body.data;
 
   it('is public and complete on an empty site', async () => {
     const data = await stats();

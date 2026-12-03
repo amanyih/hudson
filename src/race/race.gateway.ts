@@ -28,6 +28,8 @@ import {
 import { RaceEvents } from './events/race-event.enum';
 import { ProgressBatcher } from './progress-batcher';
 import { RaceService } from './race.service';
+import { errorReporter } from '../telemetry/errors';
+import { telemetry } from '../telemetry/metrics';
 
 type Ack<T> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -77,7 +79,13 @@ export class RaceGateway
     private readonly auth: AuthService,
   ) {}
 
+  private stopObserving?: () => void;
+
   afterInit(namespace: Namespace) {
+    this.stopObserving = telemetry.observeSockets(
+      namespace.name,
+      () => namespace.sockets.size,
+    );
     // Authenticate before the connection is accepted, so no event can arrive
     // from an unauthenticated socket.
     namespace.use(socketAuth(this.auth));
@@ -97,6 +105,7 @@ export class RaceGateway
   }
 
   onModuleDestroy() {
+    this.stopObserving?.();
     this.batches.stop();
   }
 
@@ -104,11 +113,12 @@ export class RaceGateway
     const data = client.data as SocketData | undefined;
     if (!data?.races) return;
     for (const raceId of data.races) {
-      await this.races
-        .disconnected(raceId, data.user.id)
-        .catch(error =>
-          this.logger.error(`Disconnect handling failed for ${raceId}`, error),
-        );
+      await this.races.disconnected(raceId, data.user.id).catch(error =>
+        this.failed(error, 'Disconnect handling failed', {
+          raceId,
+          userId: data.user.id,
+        }),
+      );
     }
   }
 
@@ -129,7 +139,7 @@ export class RaceGateway
         void this.broadcastState(raceId);
       }
       return this.races.snapshot(raceId);
-    });
+    }, client);
   }
 
   @SubscribeMessage(RaceEvents.JOIN)
@@ -148,7 +158,7 @@ export class RaceGateway
         void this.broadcastState(raceId);
       }
       return this.races.snapshot(raceId);
-    });
+    }, client);
   }
 
   @SubscribeMessage(RaceEvents.LEAVE)
@@ -162,7 +172,7 @@ export class RaceGateway
         await this.races.disconnected(raceId, user.id);
       }
       return true;
-    });
+    }, client);
   }
 
   @SubscribeMessage(RaceEvents.START)
@@ -170,7 +180,7 @@ export class RaceGateway
     return this.run(async () => {
       const { raceId } = parse(RaceRefDto, payload);
       return this.races.start(raceId, (client.data as SocketData).user.id);
-    });
+    }, client);
   }
 
   @SubscribeMessage(RaceEvents.PROGRESS)
@@ -183,7 +193,7 @@ export class RaceGateway
         position,
       );
       return true;
-    });
+    }, client);
   }
 
   @SubscribeMessage(RaceEvents.FINISH)
@@ -200,7 +210,7 @@ export class RaceGateway
         mistakes,
         elapsedMs,
       );
-    });
+    }, client);
   }
 
   @SubscribeMessage(RaceEvents.MESSAGE)
@@ -214,7 +224,7 @@ export class RaceGateway
       );
       this.server.to(room(raceId)).emit(RaceEvents.MESSAGE, message);
       return message;
-    });
+    }, client);
   }
 
   private async broadcastState(raceId: string) {
@@ -223,11 +233,23 @@ export class RaceGateway
       this.server.to(room(raceId)).emit(RaceEvents.STATE, state);
     } catch (error) {
       if (error instanceof NotFoundException) return; // race was deleted
-      this.logger.error(`Broadcasting state for ${raceId} failed`, error);
+      this.failed(error, 'Broadcasting state failed', { raceId });
     }
   }
 
-  private async run<T>(handler: () => Promise<T>): Promise<Ack<T>> {
+  private failed(
+    error: unknown,
+    what: string,
+    context: { raceId?: string; userId?: string },
+  ) {
+    this.logger.error({ err: error, ...context }, what);
+    errorReporter.capture(error, { source: 'socket', ...context });
+  }
+
+  private async run<T>(
+    handler: () => Promise<T>,
+    client?: Socket,
+  ): Promise<Ack<T>> {
     try {
       return { ok: true, data: await handler() };
     } catch (error) {
@@ -242,7 +264,9 @@ export class RaceGateway
           error: Array.isArray(message) ? message.join(', ') : String(message),
         };
       }
-      this.logger.error('Race socket handler failed', error);
+      this.failed(error, 'Race socket handler failed', {
+        userId: (client?.data as SocketData | undefined)?.user?.id,
+      });
       return { ok: false, error: 'Something went wrong' };
     }
   }

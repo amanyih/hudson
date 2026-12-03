@@ -47,7 +47,9 @@ export class GrowthService {
   ) {
     void this.prisma.growthEvent
       .create({ data: { kind, ...data } })
-      .catch(error => this.logger.warn(`growth ${kind}: ${String(error)}`));
+      .catch(error =>
+        this.logger.warn({ err: error, kind }, 'Recording growth event failed'),
+      );
   }
 
   async weekly(weeks = 8): Promise<GrowthWeek[]> {

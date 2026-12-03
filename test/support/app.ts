@@ -39,6 +39,26 @@ type Options = {
 /** Tables the seed fills; everything else is emptied before each test. */
 const SEEDED = new Set(['Badge', '_prisma_migrations']);
 
+/**
+ * Empties the tables. The last test's disconnecting sockets can still be
+ * reading race state on the server; if Postgres picks this TRUNCATE as the
+ * victim of the resulting deadlock, try again.
+ */
+async function reset(prisma: PrismaService, tables: string[], attempts = 5) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await prisma.$executeRawUnsafe(
+        `TRUNCATE ${tables.map(t => `"${t}"`).join(', ')} CASCADE`,
+      );
+      return;
+    } catch (error) {
+      const deadlock = String((error as Error).message).includes('40P01');
+      if (!deadlock || attempt === attempts) throw error;
+      await new Promise(resolve => setTimeout(resolve, 50 * attempt));
+    }
+  }
+}
+
 export function setUpApp(options: Options = {}): () => TestApp {
   let app: TestApp | undefined;
   let tables: string[] = [];
@@ -87,9 +107,7 @@ export function setUpApp(options: Options = {}): () => TestApp {
   beforeEach(async () => {
     sockets.splice(0).forEach(s => s.disconnect());
     if (!app) return;
-    await app.prisma.$executeRawUnsafe(
-      `TRUNCATE ${tables.map(t => `"${t}"`).join(', ')} CASCADE`,
-    );
+    await reset(app.prisma, tables);
   });
 
   afterAll(async () => {

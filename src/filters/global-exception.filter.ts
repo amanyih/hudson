@@ -7,6 +7,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { errorReporter } from '../telemetry/errors';
 
 /** Maps known Prisma request errors to HTTP semantics. */
 const PRISMA_STATUS: Record<string, [HttpStatus, string]> = {
@@ -14,6 +15,12 @@ const PRISMA_STATUS: Record<string, [HttpStatus, string]> = {
   P2003: [HttpStatus.BAD_REQUEST, 'Related resource does not exist'],
   P2025: [HttpStatus.NOT_FOUND, 'Resource not found'],
 };
+
+const WARN_STATUSES = new Set<number>([
+  HttpStatus.UNAUTHORIZED,
+  HttpStatus.FORBIDDEN,
+  HttpStatus.TOO_MANY_REQUESTS,
+]);
 
 @Catch()
 export class GlobalExceptionFilter implements ExceptionFilter {
@@ -24,12 +31,13 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     const response = ctx.getResponse();
     const request = ctx.getRequest();
     const [status, message] = this.describe(exception);
-
+    this.log(status, exception, `${request.method} ${request.url} ${status}`);
     if (status >= 500) {
-      this.logger.error(
-        `${request.method} ${request.url}`,
-        exception instanceof Error ? exception.stack : String(exception),
-      );
+      errorReporter.capture(exception, {
+        source: 'http',
+        requestId: request.id,
+        userId: request.user?.id,
+      });
     }
 
     response.status(status).json({
@@ -37,8 +45,27 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       statusCode: status,
       timestamp: new Date().toISOString(),
       path: request.url,
+      // Quoted by the site on error screens; finds the request in the logs.
+      requestId: request.id,
       message,
     });
+  }
+
+  /**
+   * Our faults once, with the stack; signs of abuse or broken sign-in as
+   * warnings; ordinary client mistakes only when debugging. Lines written
+   * while handling a request already carry its id.
+   */
+  private log(status: number, exception: unknown, message: string) {
+    if (status >= 500) {
+      const err =
+        exception instanceof Error ? exception : new Error(String(exception));
+      this.logger.error({ err }, message);
+    } else if (WARN_STATUSES.has(status)) {
+      this.logger.warn(message);
+    } else {
+      this.logger.debug(message);
+    }
   }
 
   private describe(exception: unknown): [number, unknown] {

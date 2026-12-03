@@ -13,6 +13,7 @@ import { UserSelect } from '../user/dto/user.response.dto';
 import { generateUsername } from '../user/username';
 import { ProgressService } from '../progress/progress.service';
 import { NotificationService } from '../notification/notification.service';
+import { telemetry } from '../telemetry/metrics';
 import { JWKS, JwksResolver } from './jwks.provider';
 
 type BetterAuthPayload = JWTPayload & {
@@ -48,7 +49,10 @@ export class AuthService {
       const badges = await this.progress.refresh(userId);
       if (badges.length) this.notifications.ping([userId]);
     } catch (error) {
-      this.logger.warn(`Verified badge for ${userId}: ${String(error)}`);
+      this.logger.warn(
+        { err: error, userId },
+        'Awarding verified badge failed',
+      );
     }
   }
 
@@ -96,7 +100,11 @@ export class AuthService {
     } catch (error) {
       if (!(error instanceof joseErrors.JOSEError)) {
         // Network failure fetching the JWKS, etc.
-        this.logger.warn(`Token verification failed: ${String(error)}`);
+        telemetry.jwksFailed();
+        this.logger.warn(
+          { err: error },
+          'Token verification failed (signing keys unreachable?)',
+        );
       }
       throw new UnauthorizedException(
         'Invalid or expired authentication token',

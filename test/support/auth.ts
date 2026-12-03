@@ -11,14 +11,23 @@ import {
 } from 'jose';
 
 let keys:
-  | { privateKey: KeyLike; jwks: ReturnType<typeof createLocalJWKSet> }
+  | {
+      privateKey: KeyLike;
+      jwks: ReturnType<typeof createLocalJWKSet>;
+      /** The key set as the site serves it at /api/auth/jwks. */
+      published: { keys: object[] };
+    }
   | undefined;
 
 export async function signingKeys() {
   if (!keys) {
     const { privateKey, publicKey } = await generateKeyPair('EdDSA');
     const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'EdDSA' };
-    keys = { privateKey, jwks: createLocalJWKSet({ keys: [jwk] }) };
+    keys = {
+      privateKey,
+      jwks: createLocalJWKSet({ keys: [jwk] }),
+      published: { keys: [jwk] },
+    };
   }
   return keys;
 }

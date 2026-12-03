@@ -75,7 +75,10 @@ export class GuestMergeService {
       await this.progress.refreshWithin(tx, targetId);
       return count;
     });
-    this.logger.log(`Moved ${moved} race results from a guest to ${targetId}`);
+    this.logger.log(
+      { moved, userId: targetId },
+      'Moved race results from a guest',
+    );
     this.growth.record('guest_claimed', {
       userId: targetId,
       meta: { races: moved },

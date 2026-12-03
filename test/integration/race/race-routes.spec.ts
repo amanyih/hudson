@@ -411,7 +411,9 @@ describe('Race routes', () => {
         username: 'fabulous_doc',
       });
       await createRace(app(), host, { name: 'Piston Cup' });
-      await createRace(app(), await createUser(app()), { name: 'Other Race' });
+      // A fixed handle: generated ones can contain words like "piston".
+      const other = await createUser(app(), { username: 'other_host' });
+      await createRace(app(), other, { name: 'Other Race' });
       expect(names(await list({ q: 'piston' }))).toEqual(['Piston Cup']);
       expect(names(await list({ q: 'Doc' }))).toEqual(['Piston Cup']);
       expect(names(await list({ q: '@fabulous_doc' }))).toEqual(['Piston Cup']);

@@ -1,4 +1,4 @@
-import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
+import { Module } from '@nestjs/common';
 import { AuthModule } from './auth/auth.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { UserModule } from './user/user.module';
@@ -15,7 +15,6 @@ import { UserDataModule } from './user-data/user-data.module';
 import { BadgeModule } from './badge/badge.module';
 import { ConfigurationModule } from './configuration/configuration.module';
 import { RaceModule } from './race/race.module';
-import { RequestLoggerMiddleware } from './middleware/request.logger.middleware';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { ResponseInterceptor } from './interceptors/response.interceptor';
@@ -25,14 +24,18 @@ import { ProgressModule } from './progress/progress.module';
 import { DailyModule } from './daily/daily.module';
 import { StatsModule } from './stats/stats.module';
 import { DashboardModule } from './dashboard/dashboard.module';
-import { HealthController } from './health/health.controller';
 import { FriendModule } from './friend/friend.module';
 import { FeedbackModule } from './feedback/feedback.module';
 import { NotificationActionsModule } from './notification-actions/notification-actions.module';
 import { GrowthModule } from './growth/growth.module';
+import { LoggingModule } from './logging/logging.module';
+import { TelemetryModule } from './telemetry/telemetry.module';
+import { HealthModule } from './health/health.module';
 
 @Module({
   imports: [
+    LoggingModule,
+    TelemetryModule,
     // Per-IP request budget; tune with RATE_LIMIT_PER_MINUTE.
     ThrottlerModule.forRoot([
       {
@@ -62,8 +65,8 @@ import { GrowthModule } from './growth/growth.module';
     FeedbackModule,
     NotificationActionsModule,
     GrowthModule,
+    HealthModule,
   ],
-  controllers: [HealthController],
   providers: [
     {
       provide: APP_INTERCEPTOR,
@@ -79,8 +82,4 @@ import { GrowthModule } from './growth/growth.module';
     },
   ],
 })
-export class AppModule implements NestModule {
-  configure(consumer: MiddlewareConsumer) {
-    consumer.apply(RequestLoggerMiddleware).forRoutes('{*splat}');
-  }
-}
+export class AppModule {}
