@@ -53,7 +53,7 @@ require `Authorization: Bearer <jwt>` unless marked public.
 
 | Area | Routes |
 |---|---|
-| Health | `GET /health` (public) |
+| Health | `GET /health/live`, `GET /health/ready` (`GET /health` = ready; public) |
 | Me | `GET /user/me`, `DELETE /user/me`, `PATCH /user/me/username`, `GET /user/username-available?u=`, `GET /user/invite-search?q=` (friends + exact username only), `GET /user/:idOrUsername` (public profile) |
 | Friends | `GET /friend`, `GET /friend/with/:userId`, `POST /friend/request` `{ username }`, `POST /friend/:id/accept`, `DELETE /friend/:id` |
 | Profile & settings | `GET/PATCH /user-data/me`, `GET/PATCH/DELETE /configuration/me` |

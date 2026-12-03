@@ -107,7 +107,10 @@ export class RaceGateway
       await this.races
         .disconnected(raceId, data.user.id)
         .catch(error =>
-          this.logger.error(`Disconnect handling failed for ${raceId}`, error),
+          this.logger.error(
+            { err: error, raceId },
+            'Disconnect handling failed',
+          ),
         );
     }
   }
@@ -223,7 +226,7 @@ export class RaceGateway
       this.server.to(room(raceId)).emit(RaceEvents.STATE, state);
     } catch (error) {
       if (error instanceof NotFoundException) return; // race was deleted
-      this.logger.error(`Broadcasting state for ${raceId} failed`, error);
+      this.logger.error({ err: error, raceId }, 'Broadcasting state failed');
     }
   }
 
@@ -242,7 +245,7 @@ export class RaceGateway
           error: Array.isArray(message) ? message.join(', ') : String(message),
         };
       }
-      this.logger.error('Race socket handler failed', error);
+      this.logger.error({ err: error }, 'Race socket handler failed');
       return { ok: false, error: 'Something went wrong' };
     }
   }

@@ -15,6 +15,12 @@ const PRISMA_STATUS: Record<string, [HttpStatus, string]> = {
   P2025: [HttpStatus.NOT_FOUND, 'Resource not found'],
 };
 
+const WARN_STATUSES = new Set<number>([
+  HttpStatus.UNAUTHORIZED,
+  HttpStatus.FORBIDDEN,
+  HttpStatus.TOO_MANY_REQUESTS,
+]);
+
 @Catch()
 export class GlobalExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger('HTTP');
@@ -24,21 +30,34 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     const response = ctx.getResponse();
     const request = ctx.getRequest();
     const [status, message] = this.describe(exception);
-
-    if (status >= 500) {
-      this.logger.error(
-        `${request.method} ${request.url}`,
-        exception instanceof Error ? exception.stack : String(exception),
-      );
-    }
+    this.log(status, exception, `${request.method} ${request.url} ${status}`);
 
     response.status(status).json({
       success: false,
       statusCode: status,
       timestamp: new Date().toISOString(),
       path: request.url,
+      // Quoted by the site on error screens; finds the request in the logs.
+      requestId: request.id,
       message,
     });
+  }
+
+  /**
+   * Our faults once, with the stack; signs of abuse or broken sign-in as
+   * warnings; ordinary client mistakes only when debugging. Lines written
+   * while handling a request already carry its id.
+   */
+  private log(status: number, exception: unknown, message: string) {
+    if (status >= 500) {
+      const err =
+        exception instanceof Error ? exception : new Error(String(exception));
+      this.logger.error({ err }, message);
+    } else if (WARN_STATUSES.has(status)) {
+      this.logger.warn(message);
+    } else {
+      this.logger.debug(message);
+    }
   }
 
   private describe(exception: unknown): [number, unknown] {

@@ -210,7 +210,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
     });
     for (const race of inFlight) this.schedule(race);
     if (inFlight.length) {
-      this.logger.log(`Recovered ${inFlight.length} in-flight race(s)`);
+      this.logger.log({ count: inFlight.length }, 'Recovered in-flight races');
     }
   }
 
@@ -228,7 +228,10 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
         setTimeout(
           () =>
             void this.autoStart(race.id).catch(error =>
-              this.logger.error(`Auto-starting race ${race.id} failed`, error),
+              this.logger.error(
+                { err: error, raceId: race.id },
+                'Auto-starting race failed',
+              ),
             ),
           Math.max(0, race.quickStartAt.getTime() - now),
         ),
@@ -247,7 +250,10 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
         setTimeout(
           () =>
             void this.begin(race.id).catch(error =>
-              this.logger.error(`Starting race ${race.id} failed`, error),
+              this.logger.error(
+                { err: error, raceId: race.id },
+                'Starting race failed',
+              ),
             ),
           Math.max(0, race.startTime.getTime() - now),
         ),
@@ -258,7 +264,10 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
         setTimeout(
           () =>
             void this.finalize(race.id).catch(error =>
-              this.logger.error(`Finalizing race ${race.id} failed`, error),
+              this.logger.error(
+                { err: error, raceId: race.id },
+                'Finalizing race failed',
+              ),
             ),
           Math.max(0, race.endsAt.getTime() - now + DEADLINE_GRACE_MS),
         ),
@@ -1166,7 +1175,7 @@ export class RaceService implements OnApplicationBootstrap, OnModuleDestroy {
       if (this.isConnected(raceId, userId)) return;
       void this.finalizeIfDone(raceId).catch(error => {
         if (error instanceof NotFoundException) return; // race was deleted
-        this.logger.error(`Finalizing race ${raceId} failed`, error);
+        this.logger.error({ err: error, raceId }, 'Finalizing race failed');
       });
     }, this.raceConfig.reconnectGraceMs).unref();
   }

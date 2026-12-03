@@ -20,6 +20,6 @@ COPY --from=build --chown=node:node /app/prisma ./prisma
 USER node
 EXPOSE 5000
 HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=5 \
-  CMD wget -qO- http://127.0.0.1:${PORT}/api/health || exit 1
+  CMD wget -qO- http://127.0.0.1:${PORT}/api/health/live || exit 1
 # Apply pending migrations, then serve. Badges are synced on boot.
 CMD ["sh", "-c", "node_modules/.bin/prisma migrate deploy && node dist/main"]

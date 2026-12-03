@@ -17,8 +17,27 @@ docker run -p 5000:5000 \
 
 On start the container applies pending Prisma migrations (`prisma migrate deploy`),
 syncs badge definitions, and serves on `PORT` (default 5000). It runs as the
-unprivileged `node` user and exposes `GET /api/health` (checks the database) for
-health checks.
+unprivileged `node` user.
+
+Health probes (public, never rate limited, not access-logged):
+
+- `GET /api/health/live`: the process is serving. Use it for restarts (the
+  image's `HEALTHCHECK` uses it).
+- `GET /api/health/ready`: 503 while the database is unreachable. Route traffic
+  on it. It also reports whether the site's signing keys are reachable
+  (`checks.signingKeys`), without failing on it. `GET /api/health` is the same.
+
+## Logs
+
+One JSON object per line on stdout (pretty-printed when `NODE_ENV=development`),
+at `LOG_LEVEL` (default `info`). Every request gets an id: the caller's
+`x-request-id` when it is safe, otherwise a UUID. The id is echoed in the
+`x-request-id` response header and in error bodies (`requestId`), and every line
+written while handling the request carries it as `requestId`. The access line
+also has `req`, `res.statusCode`, `responseTime` and `userId`. Server errors are
+logged once at `error` with their stack. Rejected sign-ins and rate limits are
+logged at `warn`, and other client errors and socket connects at `debug`.
+Emails, tokens, cookies and headers are never logged.
 
 ## Required release checks
 

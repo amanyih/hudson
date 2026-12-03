@@ -1,6 +1,7 @@
 import { Transform, plainToInstance } from 'class-transformer';
 import {
   IsEnum,
+  IsIn,
   IsNotEmpty,
   IsNumber,
   IsOptional,
@@ -8,6 +9,7 @@ import {
   Min,
   validateSync,
 } from 'class-validator';
+import { LOG_LEVELS } from '../logging/logging.module';
 import { Environment } from './types/config.type';
 
 class EnvironmentVariables {
@@ -34,6 +36,11 @@ class EnvironmentVariables {
 
   @IsOptional()
   CORS_ORIGINS?: string;
+
+  /** Default: info (silent in tests). */
+  @IsOptional()
+  @IsIn(LOG_LEVELS)
+  LOG_LEVEL?: string;
 }
 
 export function validate(config: Record<string, unknown>) {
