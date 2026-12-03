@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ForbiddenException,
+  Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -17,6 +18,8 @@ import { LeaderboardQueryDto } from './dto/leaderboard-query.dto';
 import { publicTypist, rankedResult } from './ranked';
 import { DailyService } from '../daily/daily.service';
 import { checkPlausibility } from './result-plausibility';
+import { PUBLIC_CACHE_MS, TtlCache } from '../shared/cache/ttl-cache';
+import { retryWhenBusy } from '../prisma/busy-retry';
 
 export type LeaderboardEntry = {
   rank: number;
@@ -34,13 +37,22 @@ export type LeaderboardEntry = {
 
 @Injectable()
 export class ResultService {
+  /** Public boards, the same for everyone: reused for PUBLIC_CACHE_MS. */
+  private readonly boards: TtlCache<LeaderboardEntry[]>;
+  /** Each board's per-typist bests, fastest first (for summaries and ranks). */
+  private readonly bests: TtlCache<number[]>;
+
   constructor(
     private prisma: PrismaService,
     private progress: ProgressService,
     private keyStats: KeyStatsService,
     private notifications: NotificationService,
     private daily: DailyService,
-  ) {}
+    @Inject(PUBLIC_CACHE_MS) publicCacheMs: number,
+  ) {
+    this.boards = new TtlCache(publicCacheMs);
+    this.bests = new TtlCache(publicCacheMs);
+  }
 
   async create(
     dto: CreateResultDto,
@@ -60,44 +72,48 @@ export class ResultService {
         `Result rejected as implausible: ${verdict.rejected}`,
       );
     }
-    const saved = await this.prisma.$transaction(async tx => {
-      if (dto.attemptId) {
-        const existing = await tx.result.findUnique({
-          where: { attemptId: dto.attemptId },
-        });
-        if (existing) {
-          if (existing.userId !== userId) {
-            throw new ForbiddenException('Attempt belongs to another user');
+    // A burst can leave no free connection; the save then never started and
+    // is tried again rather than failing.
+    const saved = await retryWhenBusy(() =>
+      this.prisma.$transaction(async tx => {
+        if (dto.attemptId) {
+          const existing = await tx.result.findUnique({
+            where: { attemptId: dto.attemptId },
+          });
+          if (existing) {
+            if (existing.userId !== userId) {
+              throw new ForbiddenException('Attempt belongs to another user');
+            }
+            return { ...existing, newBadges: [] };
           }
-          return { ...existing, newBadges: [] };
         }
-      }
 
-      const { charStats, keyStats, bigramStats, ...fields } = dto;
-      const result = await tx.result.create({
-        data: {
-          ...fields,
-          charStats: charStats ? { ...charStats } : undefined,
-          keyStats: keyStats ?? undefined,
-          bigramStats: bigramStats ?? undefined,
-          flagged: verdict.flag !== null,
-          flagReason: verdict.flag,
+        const { charStats, keyStats, bigramStats, ...fields } = dto;
+        const result = await tx.result.create({
+          data: {
+            ...fields,
+            charStats: charStats ? { ...charStats } : undefined,
+            keyStats: keyStats ?? undefined,
+            bigramStats: bigramStats ?? undefined,
+            flagged: verdict.flag !== null,
+            flagReason: verdict.flag,
+            userId,
+          },
+        });
+        // A guest's key stats stay in their browser until they sign up (and are
+        // merged then), and guests have no progress: only the result is kept.
+        if (guest) return { ...result, newBadges: [] };
+        await this.keyStats.apply(
+          tx,
           userId,
-        },
-      });
-      // A guest's key stats stay in their browser until they sign up (and are
-      // merged then), and guests have no progress: only the result is kept.
-      if (guest) return { ...result, newBadges: [] };
-      await this.keyStats.apply(
-        tx,
-        userId,
-        dto.testLanguage,
-        keyStats,
-        bigramStats,
-      );
-      const newBadges = await this.progress.refreshWithin(tx, userId);
-      return { ...result, newBadges };
-    });
+          dto.testLanguage,
+          keyStats,
+          bigramStats,
+        );
+        const newBadges = await this.progress.refreshWithin(tx, userId);
+        return { ...result, newBadges };
+      }),
+    );
     telemetry.resultSaved(dto.kind ?? 'free', guest);
     if (verdict.flag) telemetry.resultFlagged(verdict.flag);
     if (saved.newBadges.length) this.notifications.ping([userId]);
@@ -151,7 +167,24 @@ export class ResultService {
     return filters;
   }
 
-  async getLeaderboard(q: LeaderboardQueryDto): Promise<LeaderboardEntry[]> {
+  /** One board: its filters as a cache key. */
+  private boardKey(q: LeaderboardQueryDto) {
+    return [q.mode, q.submode, q.language, q.punctuation, q.numbers].join('|');
+  }
+
+  /**
+   * The top of a board. Served from a short cache: a new best shows up
+   * within PUBLIC_CACHE_MS.
+   */
+  getLeaderboard(q: LeaderboardQueryDto): Promise<LeaderboardEntry[]> {
+    return this.boards.get(`${this.boardKey(q)}|${q.limit}`, () =>
+      this.loadLeaderboard(q),
+    );
+  }
+
+  private async loadLeaderboard(
+    q: LeaderboardQueryDto,
+  ): Promise<LeaderboardEntry[]> {
     const filters = this.leaderboardFilters(q);
     const rows = await this.prisma.$queryRaw<Omit<LeaderboardEntry, 'rank'>[]>`
       SELECT best.* FROM (
@@ -174,24 +207,25 @@ export class ResultService {
     return rows.map((row, index) => ({ rank: index + 1, ...row }));
   }
 
+  /** Every typist's best on a board, fastest first (cached like the board). */
+  private boardBests(q: LeaderboardQueryDto): Promise<number[]> {
+    return this.bests.get(this.boardKey(q), async () => {
+      const rows = await this.prisma.$queryRaw<{ wpm: number }[]>`
+        SELECT MAX(r."wpm") AS "wpm"
+        FROM "Result" r WHERE ${Prisma.join(this.leaderboardFilters(q), ' AND ')}
+        GROUP BY r."userId"
+        ORDER BY 1 DESC
+      `;
+      return rows.map(r => r.wpm);
+    });
+  }
+
   /**
    * Board summary for the same filters: how many typists are on it, the
    * median of their bests, and (signed in) your own rank and best.
    */
   async leaderboardSummary(q: LeaderboardQueryDto, userId?: string) {
-    const filters = this.leaderboardFilters(q);
-    const [summary] = await this.prisma.$queryRaw<
-      { typists: bigint; median: number | null; top: number | null }[]
-    >`
-      SELECT COUNT(*) AS "typists",
-        percentile_cont(0.5) WITHIN GROUP (ORDER BY best."wpm") AS "median",
-        MAX(best."wpm") AS "top"
-      FROM (
-        SELECT r."userId", MAX(r."wpm") AS "wpm"
-        FROM "Result" r WHERE ${Prisma.join(filters, ' AND ')}
-        GROUP BY r."userId"
-      ) best
-    `;
+    const bests = await this.boardBests(q);
     let me: {
       rank: number;
       wpm: number;
@@ -199,28 +233,21 @@ export class ResultService {
       createdAt: Date;
     } | null = null;
     if (userId) {
+      // Your own best is always fresh; others' come from the cached board.
       const [mine] = await this.prisma.$queryRaw<
         { wpm: number; accuracy: number; createdAt: Date }[]
       >`
         SELECT r."wpm", r."accuracy", r."createdAt" FROM "Result" r
-        WHERE ${Prisma.join(filters, ' AND ')} AND r."userId" = ${userId}
+        WHERE ${Prisma.join(this.leaderboardFilters(q), ' AND ')} AND r."userId" = ${userId}
         ORDER BY r."wpm" DESC, r."accuracy" DESC, r."createdAt" ASC LIMIT 1
       `;
-      if (mine) {
-        const [ahead] = await this.prisma.$queryRaw<{ n: bigint }[]>`
-          SELECT COUNT(*) AS "n" FROM (
-            SELECT r."userId", MAX(r."wpm") AS "wpm"
-            FROM "Result" r WHERE ${Prisma.join(filters, ' AND ')}
-            GROUP BY r."userId"
-          ) best WHERE best."wpm" > ${mine.wpm}
-        `;
-        me = { rank: Number(ahead.n) + 1, ...mine };
-      }
+      if (mine) me = { rank: countFaster(bests, mine.wpm) + 1, ...mine };
     }
     return {
-      typists: Number(summary.typists),
-      median: summary.median === null ? null : Math.round(summary.median),
-      top: summary.top,
+      // A brand-new typist may not be in the cached board yet.
+      typists: Math.max(bests.length, me?.rank ?? 0),
+      median: bests.length ? Math.round(median(bests)) : null,
+      top: bests[0] ?? null,
       me,
     };
   }
@@ -339,4 +366,24 @@ export class ResultService {
     });
     return { deleted: true };
   }
+}
+
+/** How many of `fastestFirst` are faster than `wpm` (binary search). */
+export function countFaster(fastestFirst: number[], wpm: number) {
+  let lo = 0;
+  let hi = fastestFirst.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (fastestFirst[mid] > wpm) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** The median, as Postgres' percentile_cont(0.5) computes it. */
+export function median(sorted: number[]) {
+  const middle = (sorted.length - 1) / 2;
+  const low = sorted[Math.floor(middle)];
+  const high = sorted[Math.ceil(middle)];
+  return low + (high - low) * (middle - Math.floor(middle));
 }

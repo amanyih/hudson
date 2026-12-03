@@ -85,6 +85,11 @@ docker build -t hudson-local-ci .
   `TRUST_PROXY=1` behind a reverse proxy so limits use the real client IP. Security
   headers come from helmet.
 - **Races:** optional `RACE_*` variables tune timing (see `.env.example`).
+- **Load:** `PUBLIC_CACHE_MS` (default 30000) is how long public leaderboards
+  and landing-page numbers are reused; a new best appears on boards within it.
+  Database connections come from Prisma's pool (`connection_limit` in
+  `DATABASE_URL`); a save waits up to 5 s for a free one and is retried if none
+  came free. `load/README.md` covers measuring all of this.
 
 Races are coordinated in memory by a single Hudson instance (timers, live progress,
 presence). Run one instance, or add a shared adapter (e.g. Redis) before scaling

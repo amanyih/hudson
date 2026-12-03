@@ -1,9 +1,10 @@
 import { LANGUAGES } from '../shared/types/types.config';
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { RaceStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { RaceService } from '../race/race.service';
 import { publicTypist, rankedResult } from '../result/ranked';
+import { PUBLIC_CACHE_MS, TtlCache } from '../shared/cache/ttl-cache';
 
 export type PublicStats = {
   racers: number;
@@ -42,22 +43,27 @@ export type PublicStats = {
   }[];
 };
 
-const CACHE_MS = 10_000;
+/** The landing page shows live race counts: never older than this. */
+const MAX_PUBLIC_STATS_MS = 10_000;
 
 @Injectable()
 export class StatsService {
-  private cache?: { at: number; value: PublicStats };
+  /** Landing-page numbers, the same for everyone (one shared load). */
+  private readonly cache: TtlCache<PublicStats>;
 
   constructor(
     private prisma: PrismaService,
     private races: RaceService,
-  ) {}
+    @Inject(PUBLIC_CACHE_MS) publicCacheMs: number,
+  ) {
+    this.cache = new TtlCache(Math.min(publicCacheMs, MAX_PUBLIC_STATS_MS), 1);
+  }
 
-  async publicStats(): Promise<PublicStats> {
-    if (this.cache && Date.now() - this.cache.at < CACHE_MS) {
-      return this.cache.value;
-    }
+  publicStats(): Promise<PublicStats> {
+    return this.cache.get('public', () => this.loadPublicStats());
+  }
 
+  private async loadPublicStats(): Promise<PublicStats> {
     const [racers, testsCompleted, racesFinished, podium] = await Promise.all([
       this.prisma.user.count(),
       this.prisma.result.count(),
@@ -153,7 +159,6 @@ export class StatsService {
       languages: LANGUAGES.length,
       podium,
     };
-    this.cache = { at: Date.now(), value };
     return value;
   }
 }

@@ -53,6 +53,7 @@ import { RaceTextService } from './race-text.service';
 import { errorReporter } from '../telemetry/errors';
 import { inSpan } from '../telemetry/tracing';
 import { RaceKind, telemetry } from '../telemetry/metrics';
+import { retryWhenBusy } from '../prisma/busy-retry';
 
 const kindOf = (race: { quick: boolean }): RaceKind =>
   race.quick ? 'quick' : 'custom';
@@ -818,56 +819,59 @@ export class RaceService
     const template = RACE_TEMPLATES.classic;
     // A lobby about to start is too late to join (no time to get ready).
     const lastCall = Math.min(1_000, this.raceConfig.quickJoinedMs / 2);
-    const { race, created } = await this.prisma.$transaction(async tx => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`quick-race:${language}`}))`;
-      const open = await tx.race.findMany({
-        where: {
-          quick: true,
-          status: RaceStatus.WAITING,
-          language,
-          quickStartAt: { gt: new Date(Date.now() + lastCall) },
-        },
-        orderBy: { createdAt: 'asc' },
-      });
-      const mine = open.find(r => r.participants.includes(userId));
-      if (mine) return { race: mine, created: false };
-      const best = open
-        .filter(r => r.participants.length < MAX_RACERS)
-        .sort((a, b) => b.participants.length - a.participants.length)[0];
-      if (best) {
-        const race = await tx.race.update({
-          where: { id: best.id },
-          data: { participants: { push: userId } },
+    // Pressed during a burst: wait for a connection rather than fail.
+    const { race, created } = await retryWhenBusy(() =>
+      this.prisma.$transaction(async tx => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`quick-race:${language}`}))`;
+        const open = await tx.race.findMany({
+          where: {
+            quick: true,
+            status: RaceStatus.WAITING,
+            language,
+            quickStartAt: { gt: new Date(Date.now() + lastCall) },
+          },
+          orderBy: { createdAt: 'asc' },
         });
-        return { race, created: false };
-      }
-      const race = await tx.race.create({
-        data: {
-          name: generateRaceName(),
-          subMode: template.subMode,
-          hasNumbers: template.hasNumbers,
-          hasPunctuation: template.hasPunctuation,
-          winRule: template.winRule as WinRule,
-          minAccuracy: template.minAccuracy,
-          template: 'classic',
-          language,
-          isPublic: true,
-          quick: true,
-          quickStartAt: new Date(Date.now() + this.raceConfig.quickFillMs),
-          text: this.text.generate({
-            words: template.subMode,
-            language: language as Language,
-            punctuation: template.hasPunctuation,
-            numbers: template.hasNumbers,
-          }),
-          startTime: new Date(),
-          participants: [userId],
-          invitedUsers: [],
-          userId,
-        },
-      });
-      return { race, created: true };
-    });
+        const mine = open.find(r => r.participants.includes(userId));
+        if (mine) return { race: mine, created: false };
+        const best = open
+          .filter(r => r.participants.length < MAX_RACERS)
+          .sort((a, b) => b.participants.length - a.participants.length)[0];
+        if (best) {
+          const race = await tx.race.update({
+            where: { id: best.id },
+            data: { participants: { push: userId } },
+          });
+          return { race, created: false };
+        }
+        const race = await tx.race.create({
+          data: {
+            name: generateRaceName(),
+            subMode: template.subMode,
+            hasNumbers: template.hasNumbers,
+            hasPunctuation: template.hasPunctuation,
+            winRule: template.winRule as WinRule,
+            minAccuracy: template.minAccuracy,
+            template: 'classic',
+            language,
+            isPublic: true,
+            quick: true,
+            quickStartAt: new Date(Date.now() + this.raceConfig.quickFillMs),
+            text: this.text.generate({
+              words: template.subMode,
+              language: language as Language,
+              punctuation: template.hasPunctuation,
+              numbers: template.hasNumbers,
+            }),
+            startTime: new Date(),
+            participants: [userId],
+            invitedUsers: [],
+            userId,
+          },
+        });
+        return { race, created: true };
+      }),
+    );
 
     if (created) {
       this.growth.record('race_created', {

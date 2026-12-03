@@ -56,6 +56,14 @@ class EnvironmentVariables {
   @IsUrl({ require_tld: false, protocols: ['https', 'http'] })
   OTEL_EXPORTER_OTLP_ENDPOINT?: string;
 
+  /** How long public boards and landing numbers are reused (ms; 0 = off). */
+  @IsOptional()
+  @Transform(({ value }) => Number(value), { toClassOnly: true })
+  @IsNumber()
+  @Min(0)
+  @Max(600_000)
+  PUBLIC_CACHE_MS?: number;
+
   /** The commit the image was built from; tags telemetry and errors. */
   @IsOptional()
   GIT_SHA?: string;

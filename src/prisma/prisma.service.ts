@@ -7,6 +7,7 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaClient } from '@prisma/client';
 import { Config, DatabaseConfig } from '../shared/types/config.type';
 import { traceQueries } from '../telemetry/prisma-tracing';
+import { TRANSACTION_MAX_WAIT_MS } from './busy-retry';
 
 @Injectable()
 export class PrismaService
@@ -21,6 +22,7 @@ export class PrismaService
             .url,
         },
       },
+      transactionOptions: { maxWait: TRANSACTION_MAX_WAIT_MS },
     });
     this.$use(traceQueries);
   }

@@ -180,6 +180,9 @@ model Result {
 
   @@index([userId, mode, submode, testLanguage, punctuation, numbers])
   @@index([mode, submode, testLanguage, punctuation, numbers, wpm])
+  /// Leaderboards: each typist's best on a board, read from the index alone
+  /// (rows carry key timings and are wide; see load/README.md).
+  @@index([mode, submode, testLanguage, kind, flagged, userId, wpm(sort: Desc), accuracy(sort: Desc), createdAt, punctuation, numbers, rawWpm, consistency], map: "Result_board_best_idx")
   @@index([createdAt])
   @@index([dailyId, userId, createdAt])
 }
