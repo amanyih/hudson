@@ -16,6 +16,14 @@ module.exports = {
     jest: true,
   },
   ignorePatterns: ['.eslintrc.js'],
+  overrides: [
+    {
+      // k6 scripts: their own tsconfig (k6 types, .ts import paths).
+      files: ['load/**/*.ts'],
+      parserOptions: { project: 'load/tsconfig.json' },
+      env: { node: false, jest: false },
+    },
+  ],
   rules: {
     '@typescript-eslint/interface-name-prefix': 'off',
     '@typescript-eslint/explicit-function-return-type': 'off',

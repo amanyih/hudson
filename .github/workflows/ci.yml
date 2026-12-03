@@ -37,6 +37,8 @@ jobs:
       - run: pnpm exec prisma generate
       - run: pnpm run lint
       - run: pnpm run typecheck
+      # The k6 load scripts (load/README.md) aren't run in CI, but must compile.
+      - run: pnpm run load:typecheck
       - run: pnpm run test:unit
       # Known-vulnerable packages fail the build (production dependencies).
       - run: pnpm audit --prod --audit-level high

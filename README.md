@@ -37,6 +37,7 @@ authenticate anyone.
 | `pnpm test` / `pnpm test:unit` | Unit tests (`test/unit/<module>`) |
 | `pnpm test:integration` | Integration tests (`test/integration/<module>/<feature>.spec.ts`) against a throwaway Postgres that Testcontainers starts (Docker required; no local database needed). Real HTTP and Socket.IO clients, a local signing key instead of the web app's JWKS. |
 | `pnpm test:all` / `pnpm test:coverage` | Both, in order; coverage fails below the thresholds in `vitest.config.mts` |
+| `pnpm load smoke\|seed\|load\|stress\|spike\|soak` | Load tests with k6 against a production build in Docker; see [`load/README.md`](load/README.md) |
 | `pnpm exec prisma migrate dev --name <name>` | Create a migration after editing `prisma/schema.prisma` |
 
 ## Configuration

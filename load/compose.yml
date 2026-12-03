@@ -1,0 +1,87 @@
+# Load-test stack: a production build of Hudson on its own database, trusting
+# throwaway tokens from load/mint-tokens.mjs. Nothing here talks to tmcqueen.
+#
+#   pnpm load smoke            # or: load/run.sh smoke (see load/README.md)
+#
+# Hudson and Postgres get fixed CPU/memory budgets so runs are comparable;
+# change them with HUDSON_CPUS / HUDSON_MEMORY / DB_CPUS / DB_MEMORY.
+name: hudson-load
+
+services:
+  db:
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    environment:
+      POSTGRES_USER: load
+      POSTGRES_PASSWORD: load
+      POSTGRES_DB: hudson
+    # pg_stat_statements: which queries took the time (see README).
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - pg_stat_statements.track=all
+      - -c
+      - max_connections=200
+    volumes:
+      - load_db:/var/lib/postgresql/data
+      - ./db-init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:${LOAD_DB_PORT:-5435}:5432"
+    cpus: ${DB_CPUS:-2}
+    mem_limit: ${DB_MEMORY:-1g}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U load -d hudson"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Serves load/.run/jwks.json, standing in for Better Auth's /api/auth/jwks.
+  jwks:
+    image: busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+    command: ["httpd", "-f", "-p", "8080", "-h", "/srv"]
+    volumes:
+      - ./.run:/srv:ro
+
+  hudson:
+    build:
+      context: ..
+    depends_on:
+      db:
+        condition: service_healthy
+      jwks:
+        condition: service_started
+    environment:
+      NODE_ENV: production
+      PORT: 5000
+      DATABASE_URL: postgresql://load:load@db:5432/hudson?schema=public${DB_POOL:+&connection_limit=${DB_POOL}}
+      CORS_ORIGINS: http://load.test
+      BETTER_AUTH_JWT_ISSUER: http://load.test
+      BETTER_AUTH_JWT_AUDIENCE: hudson
+      BETTER_AUTH_JWKS_URL: http://jwks:8080/jwks.json
+      # Every virtual user comes from one IP, so the per-IP budget would
+      # measure the limiter instead of the API. The per-user result limit
+      # stays real for test runs; seeding raises it (see load/run.sh).
+      RATE_LIMIT_PER_MINUTE: "100000000"
+      RESULT_RATE_LIMIT_PER_MINUTE: ${RESULT_RATE_LIMIT_PER_MINUTE:-20}
+    ports:
+      - "127.0.0.1:${LOAD_API_PORT:-5100}:5000"
+    cpus: ${HUDSON_CPUS:-1}
+    mem_limit: ${HUDSON_MEMORY:-1g}
+
+  k6:
+    image: grafana/k6:2.4.0@sha256:d41bb79cd8de5a7ad619b53570e3712633e8bff0937010a5c6c57a4747e7a276
+    profiles: [k6]
+    depends_on:
+      hudson:
+        condition: service_healthy
+    working_dir: /hudson/load
+    environment:
+      BASE_URL: http://hudson:5000
+    volumes:
+      # Read-only: scripts import the shared result fixture from test/.
+      - ..:/hudson:ro
+      - ./.run/reports:/reports
+
+volumes:
+  load_db:

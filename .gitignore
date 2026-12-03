@@ -58,3 +58,6 @@ pids
 report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 
 coverage/
+
+# Load tests: throwaway keys, tokens and reports
+/load/.run

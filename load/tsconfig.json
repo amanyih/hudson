@@ -1,0 +1,17 @@
+{
+  // Type-checks the k6 scripts (k6 runs the .ts files itself; nothing is emitted).
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "strict": true,
+    "strictNullChecks": false,
+    "noImplicitAny": false,
+    "skipLibCheck": true,
+    "types": ["k6"],
+    "lib": ["ES2022"]
+  },
+  "include": ["lib", "scenarios"]
+}
