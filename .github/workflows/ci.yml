@@ -2,8 +2,9 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches: [main]
+  # Pushes to main run it from the release workflow (container.yml), so a
+  # deploy waits for it and it doesn't run twice.
+  workflow_call:
   merge_group:
   workflow_dispatch:
 

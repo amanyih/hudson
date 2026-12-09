@@ -19,15 +19,27 @@ on:
 
 permissions: {}
 
+# A newer pull request push cancels the older build; on main runs queue, so a
+# deploy is never cut off halfway.
 concurrency:
   group: container-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   IMAGE: ghcr.io/${{ github.repository }}
 
 jobs:
+  # Pushes (main and version tags) build an image only once CI has passed.
+  ci:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
   image:
+    needs: ci
+    # Pull requests and manual runs skip CI here (it runs on its own for them).
+    if: ${{ !cancelled() && (needs.ci.result == 'success' || needs.ci.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -95,3 +107,44 @@ jobs:
         with:
           sarif_file: trivy.sarif
           category: trivy
+
+  # main → the VPS. The key can only run /opt/tmcq/deploy.sh hudson (forced
+  # command), which rolls back to the previous tag if the new one isn't healthy.
+  # Environment "production": secret DEPLOY_SSH_KEY; variables VPS_HOST and
+  # VPS_KNOWN_HOSTS (the server's ed25519 host key line).
+  deploy:
+    needs: image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: production
+      url: https:/
+    permissions: {}
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - name: Deploy this commit's image
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          VPS_HOST: ${{ vars.VPS_HOST }}
+          VPS_KNOWN_HOSTS: ${{ vars.VPS_KNOWN_HOSTS }}
+        run: |
+          set -eu
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy
+          chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          # The image workflow tags every build sha-<7-character commit>.
+          ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=20 "ubuntu@$VPS_HOST" "sha-${GITHUB_SHA::7}"
+      - name: Check it is answering
+        run: |
+          for _ in $(seq 1 12); do
+            if curl -fsS -o /dev/null --max-time 10 "https://api-keys.amanuelh.com/api/health/ready"; then
+              echo "Live."; exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::https://api-keys.amanuelh.com/api/health/ready did not answer after the deploy"; exit 1
