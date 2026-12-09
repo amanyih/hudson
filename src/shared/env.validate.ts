@@ -70,7 +70,12 @@ class EnvironmentVariables {
 }
 
 export function validate(config: Record<string, unknown>) {
-  const validatedConfig = plainToInstance(EnvironmentVariables, config, {
+  // An empty variable means "not set" (compose files pass optional settings
+  // through as empty strings), so it is checked as missing.
+  const given = Object.fromEntries(
+    Object.entries(config).filter(([, value]) => value !== ''),
+  );
+  const validatedConfig = plainToInstance(EnvironmentVariables, given, {
     enableImplicitConversion: true,
   });
   const errors = validateSync(validatedConfig, {

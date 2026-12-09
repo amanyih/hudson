@@ -12,7 +12,9 @@ RUN pnpm exec prisma generate \
   && pnpm prune --prod
 
 FROM base AS runner
-ENV NODE_ENV=production PORT=5000
+# The commit, in traces and error reports.
+ARG GIT_SHA=
+ENV NODE_ENV=production PORT=5000 GIT_SHA=$GIT_SHA
 COPY --from=build --chown=node:node /app/package.json ./
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
