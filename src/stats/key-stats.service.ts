@@ -17,30 +17,57 @@ function columns(map: StatMap | null | undefined, sign: 1 | -1) {
   };
 }
 
-const toRows = <
-  T extends {
-    attempts: number;
-    misses: number;
-    latencySum: number;
-    latencyCount: number;
-  },
->(
-  rows: T[],
-  key: (row: T) => string,
-) =>
-  rows.map(r => ({
-    key: key(r),
-    attempts: r.attempts,
-    misses: r.misses,
-    latencySum: r.latencySum,
-    latencyCount: r.latencyCount,
-    errorRate: r.attempts
-      ? Math.round((r.misses / r.attempts) * 1000) / 1000
-      : 0,
-    avgLatency: r.latencyCount
-      ? Math.round(r.latencySum / r.latencyCount)
-      : null,
-  }));
+type StoredRow = {
+  attempts: number;
+  misses: number;
+  latencySum: number;
+  latencyCount: number;
+  recentAttempts: number;
+  recentMisses: number;
+  recentLatencySum: number;
+  recentLatencyCount: number;
+};
+
+/** Recent counts shrunk this small carry no signal: use the lifetime ones. */
+const RECENT_FLOOR = 0.5;
+
+/**
+ * Lifetime counts (exact; how much you've typed), with the error rate and
+ * speed taken from the recency-weighted counts, so a key you've since
+ * fixed stops looking weak.
+ */
+export function recentRates(r: StoredRow) {
+  const recent = r.recentAttempts >= RECENT_FLOOR;
+  const attempts = recent ? r.recentAttempts : r.attempts;
+  const misses = recent ? r.recentMisses : r.misses;
+  const timed = r.recentLatencyCount >= RECENT_FLOOR;
+  const latencySum = timed ? r.recentLatencySum : r.latencySum;
+  const latencyCount = timed ? r.recentLatencyCount : r.latencyCount;
+  return {
+    errorRate: attempts ? Math.min(1, misses / attempts) : 0,
+    avgLatency: latencyCount ? latencySum / latencyCount : null,
+  };
+}
+
+const toRows = <T extends StoredRow>(rows: T[], key: (row: T) => string) =>
+  rows.map(r => {
+    const { errorRate, avgLatency } = recentRates(r);
+    return {
+      key: key(r),
+      attempts: r.attempts,
+      misses: r.misses,
+      latencySum: r.latencySum,
+      latencyCount: r.latencyCount,
+      errorRate: Math.round(errorRate * 1000) / 1000,
+      avgLatency: avgLatency === null ? null : Math.round(avgLatency),
+    };
+  });
+
+/** Days for a test's weight in the recent counts to halve. */
+export function recentHalfLifeDays() {
+  const days = Number(process.env.RECENT_HALF_LIFE_DAYS ?? 14);
+  return Number.isFinite(days) && days > 0 ? days : 14;
+}
 
 /** Running per-key and per-letter-pair totals that feed Smart practice. */
 @Injectable()
@@ -52,7 +79,11 @@ export class KeyStatsService {
     return this.prisma;
   }
 
-  /** Add (sign 1) or remove (sign -1) one test's counts. */
+  /**
+   * Add (sign 1) or remove (sign -1) one test's counts. Lifetime totals
+   * change by exactly the test's counts; the recent totals first decay to
+   * now, then gain the test (or lose it, weighted by its age `at`).
+   */
   async apply(
     db: Db,
     userId: string,
@@ -60,45 +91,80 @@ export class KeyStatsService {
     keyStats: StatMap | null | undefined,
     bigramStats: StatMap | null | undefined,
     sign: 1 | -1 = 1,
+    at: Date = new Date(),
   ) {
-    const k = columns(keyStats, sign);
-    if (k.keys.length) {
-      await db.$executeRaw`
-        INSERT INTO "UserKeyStat"
-          ("userId", "language", "key", "attempts", "misses", "latencySum", "latencyCount", "updatedAt")
-        SELECT ${userId}, ${language}, t.k, t.a, t.m, t.l, t.c, NOW()
-        FROM unnest(${k.keys}::text[], ${k.attempts}::int[], ${k.misses}::int[],
-                    ${k.latencySum}::float8[], ${k.latencyCount}::int[]) AS t(k, a, m, l, c)
-        ON CONFLICT ("userId", "language", "key") DO UPDATE SET
-          "attempts" = GREATEST("UserKeyStat"."attempts" + EXCLUDED."attempts", 0),
-          "misses" = GREATEST("UserKeyStat"."misses" + EXCLUDED."misses", 0),
-          "latencySum" = GREATEST("UserKeyStat"."latencySum" + EXCLUDED."latencySum", 0),
-          "latencyCount" = GREATEST("UserKeyStat"."latencyCount" + EXCLUDED."latencyCount", 0),
-          "updatedAt" = NOW()
-      `;
-      await db.$executeRaw`
-        DELETE FROM "UserKeyStat" WHERE "userId" = ${userId} AND "attempts" <= 0
-      `;
-    }
-    const b = columns(bigramStats, sign);
-    if (b.keys.length) {
-      await db.$executeRaw`
-        INSERT INTO "UserBigramStat"
-          ("userId", "language", "bigram", "attempts", "misses", "latencySum", "latencyCount", "updatedAt")
-        SELECT ${userId}, ${language}, t.k, t.a, t.m, t.l, t.c, NOW()
-        FROM unnest(${b.keys}::text[], ${b.attempts}::int[], ${b.misses}::int[],
-                    ${b.latencySum}::float8[], ${b.latencyCount}::int[]) AS t(k, a, m, l, c)
-        ON CONFLICT ("userId", "language", "bigram") DO UPDATE SET
-          "attempts" = GREATEST("UserBigramStat"."attempts" + EXCLUDED."attempts", 0),
-          "misses" = GREATEST("UserBigramStat"."misses" + EXCLUDED."misses", 0),
-          "latencySum" = GREATEST("UserBigramStat"."latencySum" + EXCLUDED."latencySum", 0),
-          "latencyCount" = GREATEST("UserBigramStat"."latencyCount" + EXCLUDED."latencyCount", 0),
-          "updatedAt" = NOW()
-      `;
-      await db.$executeRaw`
-        DELETE FROM "UserBigramStat" WHERE "userId" = ${userId} AND "attempts" <= 0
-      `;
-    }
+    await this.upsert(
+      db,
+      'UserKeyStat',
+      'key',
+      userId,
+      language,
+      keyStats,
+      sign,
+      at,
+    );
+    await this.upsert(
+      db,
+      'UserBigramStat',
+      'bigram',
+      userId,
+      language,
+      bigramStats,
+      sign,
+      at,
+    );
+  }
+
+  private async upsert(
+    db: Db,
+    table: 'UserKeyStat' | 'UserBigramStat',
+    column: 'key' | 'bigram',
+    userId: string,
+    language: string,
+    map: StatMap | null | undefined,
+    sign: 1 | -1,
+    at: Date,
+  ) {
+    const c = columns(map, sign);
+    if (!c.keys.length) return;
+    const halfLife = recentHalfLifeDays() * 86_400;
+    const T = Prisma.raw(`"${table}"`);
+    const K = Prisma.raw(`"${column}"`);
+    // How much the test still counts (1 when new) and how much a row's
+    // recent counts have faded since it was last written.
+    const weight = Prisma.sql`power(0.5, GREATEST(EXTRACT(EPOCH FROM (NOW() - ${at}::timestamptz)), 0) / ${halfLife}::float8)`;
+    const fade = Prisma.sql`power(0.5, GREATEST(EXTRACT(EPOCH FROM (NOW() - ${T}."updatedAt")), 0) / ${halfLife}::float8)`;
+    const recent = (name: string) => {
+      const col = Prisma.raw(`"${name}"`);
+      return Prisma.sql`${col} = GREATEST(${T}.${col} * ${fade} + EXCLUDED.${col}, 0)`;
+    };
+    const total = (name: string) => {
+      const col = Prisma.raw(`"${name}"`);
+      return Prisma.sql`${col} = GREATEST(${T}.${col} + EXCLUDED.${col}, 0)`;
+    };
+    await db.$executeRaw`
+      INSERT INTO ${T}
+        ("userId", "language", ${K}, "attempts", "misses", "latencySum", "latencyCount",
+         "recentAttempts", "recentMisses", "recentLatencySum", "recentLatencyCount", "updatedAt")
+      SELECT ${userId}, ${language}, t.k, t.a, t.m, t.l, t.c,
+             t.a * w.w, t.m * w.w, t.l * w.w, t.c * w.w, NOW()
+      FROM unnest(${c.keys}::text[], ${c.attempts}::int[], ${c.misses}::int[],
+                  ${c.latencySum}::float8[], ${c.latencyCount}::int[]) AS t(k, a, m, l, c),
+           (SELECT ${weight} AS w) AS w
+      ON CONFLICT ("userId", "language", ${K}) DO UPDATE SET
+        ${total('attempts')},
+        ${total('misses')},
+        ${total('latencySum')},
+        ${total('latencyCount')},
+        ${recent('recentAttempts')},
+        ${recent('recentMisses')},
+        ${recent('recentLatencySum')},
+        ${recent('recentLatencyCount')},
+        "updatedAt" = NOW()
+    `;
+    await db.$executeRaw`
+      DELETE FROM ${T} WHERE "userId" = ${userId} AND "attempts" <= 0
+    `;
   }
 
   async keys(userId: string, language: string) {
@@ -124,11 +190,22 @@ export class KeyStatsService {
       this.keys(userId, language),
       this.bigrams(userId, language, 400),
     ]);
+    // Rates from recent typing; confidence from everything you've typed.
+    const asCounts = (rows: typeof keys) =>
+      rows.map(r => ({
+        key: r.key,
+        attempts: r.attempts,
+        misses: r.errorRate * r.attempts,
+        latencySum: (r.avgLatency ?? 0) * r.latencyCount,
+        latencyCount: r.avgLatency === null ? 0 : r.latencyCount,
+      }));
     return {
       language,
       keystrokes: keys.reduce((sum, k) => sum + k.attempts, 0),
-      keys: rankWeakness(keys),
-      bigrams: rankWeakness(bigrams.filter(b => b.attempts >= 3)).slice(0, 50),
+      keys: rankWeakness(asCounts(keys)),
+      bigrams: rankWeakness(
+        asCounts(bigrams.filter(b => b.attempts >= 3)),
+      ).slice(0, 50),
     };
   }
 }

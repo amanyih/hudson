@@ -90,6 +90,98 @@ describe('Key and letter-pair stats', () => {
     });
   });
 
+  describe('recent typing counts most', () => {
+    const DAY = 86_400_000;
+    /** Pretends the user's key rows were last written `days` ago. */
+    const age = (user: TestUser, days: number) =>
+      app().prisma.$executeRaw`
+        UPDATE "UserKeyStat" SET "updatedAt" = NOW() - make_interval(days => ${days}::int)
+        WHERE "userId" = ${user.id}`;
+
+    it('a test from two weeks ago counts half as much as one today', async () => {
+      const user = await createUser(app());
+      // Then: half missed, slow. Now: clean and quick.
+      await saveResult(app(), user, { keyStats: { a: [10, 5, 4000, 10] } });
+      await age(user, 14);
+      await saveResult(app(), user, { keyStats: { a: [10, 0, 1000, 10] } });
+      const [a] = await get(user, 'keys');
+      expect(a).toMatchObject({
+        // Lifetime counts stay exact…
+        attempts: 20,
+        misses: 5,
+        latencySum: 5000,
+        latencyCount: 20,
+        // …rates weigh the old test half: 2.5 / 15 and 3000 / 15.
+        errorRate: 0.167,
+        avgLatency: 200,
+      });
+    });
+
+    it('a key you have since fixed stops ranking as your weakest', async () => {
+      const user = await createUser(app());
+      await saveResult(app(), user, {
+        keyStats: { q: [40, 20, 12000, 40], e: [40, 2, 8000, 40] },
+      });
+      await age(user, 90);
+      await saveResult(app(), user, {
+        keyStats: { q: [40, 0, 8000, 40], e: [40, 8, 12000, 40] },
+      });
+      const { keys } = await get(user, 'weakness');
+      expect(keys.map((k: { key: string }) => k.key)).toEqual(['e', 'q']);
+      // Confidence still comes from everything typed.
+      expect(keys[0]).toMatchObject({ attempts: 80, confidence: 0.8 });
+    });
+
+    it('a long break keeps your weak keys (rates, not confidence, fade)', async () => {
+      const user = await createUser(app());
+      await saveResult(app(), user, {
+        keyStats: { q: [40, 20, 12000, 40], e: [40, 2, 8000, 40] },
+      });
+      const before = await get(user, 'weakness');
+      await age(user, 365);
+      expect(await get(user, 'weakness')).toEqual(before);
+    });
+
+    it('deleting an old test takes out only what it still counts for', async () => {
+      const user = await createUser(app());
+      const old = await saveResult(app(), user, {
+        keyStats: { a: [10, 10, 2000, 10] },
+      });
+      await app().prisma.result.update({
+        where: { id: old.id },
+        data: { createdAt: new Date(Date.now() - 14 * DAY) },
+      });
+      await age(user, 14);
+      await saveResult(app(), user, { keyStats: { a: [10, 0, 2000, 10] } });
+      expect((await get(user, 'keys'))[0].errorRate).toBe(0.333);
+      await app()
+        .http()
+        .delete(`/api/result/${old.id}`)
+        .set(user.auth)
+        .expect(200);
+      expect((await get(user, 'keys'))[0]).toMatchObject({
+        attempts: 10,
+        misses: 0,
+        errorRate: 0,
+        avgLatency: 200,
+      });
+    });
+
+    it('letter pairs fade the same way', async () => {
+      const user = await createUser(app());
+      await saveResult(app(), user, { bigramStats: { th: [10, 5, 4000, 10] } });
+      await app().prisma.$executeRaw`
+        UPDATE "UserBigramStat" SET "updatedAt" = NOW() - make_interval(days => 14)
+        WHERE "userId" = ${user.id}`;
+      await saveResult(app(), user, { bigramStats: { th: [10, 0, 1000, 10] } });
+      expect((await get(user, 'bigrams'))[0]).toMatchObject({
+        attempts: 20,
+        errorRate: 0.167,
+        avgLatency: 200,
+      });
+    });
+  });
+
   describe('GET /api/stats/me/bigrams', () => {
     it('lists letter pairs, most practised first, up to the limit', async () => {
       const user = await createUser(app());

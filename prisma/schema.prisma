@@ -8,51 +8,51 @@ datasource db {
 }
 
 model User {
-  id                String   @id @default(uuid())
-  email             String   @unique
+  id                 String    @id @default(uuid())
+  email              String    @unique
   /// Public handle, lowercase [a-z0-9_]{3,20}. Generated on sign-up, editable.
-  username          String   @unique
-  betterAuthSubject String?  @unique
-  passwordHash      String?
-  googleId          String?  @unique
-  provider          String?
-  verified          Boolean  @default(false)
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
-  badges            String[] @default([])
-  isPremium         Boolean  @default(false)
+  username           String    @unique
+  betterAuthSubject  String?   @unique
+  passwordHash       String?
+  googleId           String?   @unique
+  provider           String?
+  verified           Boolean   @default(false)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+  badges             String[]  @default([])
+  isPremium          Boolean   @default(false)
   /// Anonymous guest (races from a link, no account). Hidden from search,
   /// profiles and leaderboards; can't save practice results.
-  isGuest           Boolean  @default(false)
+  isGuest            Boolean   @default(false)
   /// Notification groups the user turned off (see notification-groups.ts).
-  mutedNotifications String[] @default([])
+  mutedNotifications String[]  @default([])
   /// Lets quick races replay this user's runs as ghosts.
-  allowGhost        Boolean  @default(true)
+  allowGhost         Boolean   @default(true)
   /// When they finished (or skipped) the newcomer walkthrough; null = show it.
-  tourDoneAt        DateTime?
+  tourDoneAt         DateTime?
   /// Two-factor sign-in is on (mirrored from Better Auth via the JWT).
-  twoFactor         Boolean  @default(false)
+  twoFactor          Boolean   @default(false)
   /// The day (YYYY-MM-DD, UTC) they were last reminded their daily streak
   /// was about to end, so it happens at most once a day.
-  streakRemindedOn  String?
+  streakRemindedOn   String?
   /// Race rating (see src/race/rating.ts); moves with every rated race.
-  raceRating        Int      @default(1000)
+  raceRating         Int       @default(1000)
   /// Rated races so far (provisional below 10, on the board from 5).
-  ratedRaces        Int      @default(0)
-  peakRating        Int      @default(1000)
+  ratedRaces         Int       @default(0)
+  peakRating         Int       @default(1000)
 
-  Result          Result[]
-  UserData        UserData?
-  Config          Config?
-  RaceResult      RaceResult[]
-  Race            Race[]
-  Notification    Notification[]
-  UserAchievement UserAchievement[]
+  Result                 Result[]
+  UserData               UserData?
+  Config                 Config?
+  RaceResult             RaceResult[]
+  Race                   Race[]
+  Notification           Notification[]
+  UserAchievement        UserAchievement[]
   KeyStats               UserKeyStat[]
   BigramStats            UserBigramStat[]
   LessonProgress         UserLessonProgress[]
-  FriendRequestsSent     Friendship[] @relation("FriendRequester")
-  FriendRequestsReceived Friendship[] @relation("FriendAddressee")
+  FriendRequestsSent     Friendship[]         @relation("FriendRequester")
+  FriendRequestsReceived Friendship[]         @relation("FriendAddressee")
   DailyPlays             DailyPlay[]
   GrandPrixSignups       GrandPrixSignup[]
   Feedback               Feedback[]
@@ -81,14 +81,20 @@ model Feedback {
 
 /// Running per-key totals across all of a user's practice, per language.
 model UserKeyStat {
-  userId       String
-  language     String
-  key          String
-  attempts     Int      @default(0)
-  misses       Int      @default(0)
-  latencySum   Float    @default(0)
-  latencyCount Int      @default(0)
-  updatedAt    DateTime @default(now()) @updatedAt
+  userId             String
+  language           String
+  key                String
+  attempts           Int      @default(0)
+  misses             Int      @default(0)
+  latencySum         Float    @default(0)
+  latencyCount       Int      @default(0)
+  /// The same counts, each test weighted by how recent it is (half-life
+  /// RECENT_HALF_LIFE_DAYS), as of updatedAt. Rates come from these.
+  recentAttempts     Float    @default(0)
+  recentMisses       Float    @default(0)
+  recentLatencySum   Float    @default(0)
+  recentLatencyCount Float    @default(0)
+  updatedAt          DateTime @default(now()) @updatedAt
 
   User User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -111,14 +117,20 @@ model UserLessonProgress {
 }
 
 model UserBigramStat {
-  userId       String
-  language     String
-  bigram       String
-  attempts     Int      @default(0)
-  misses       Int      @default(0)
-  latencySum   Float    @default(0)
-  latencyCount Int      @default(0)
-  updatedAt    DateTime @default(now()) @updatedAt
+  userId             String
+  language           String
+  bigram             String
+  attempts           Int      @default(0)
+  misses             Int      @default(0)
+  latencySum         Float    @default(0)
+  latencyCount       Int      @default(0)
+  /// The same counts, each test weighted by how recent it is (half-life
+  /// RECENT_HALF_LIFE_DAYS), as of updatedAt. Rates come from these.
+  recentAttempts     Float    @default(0)
+  recentMisses       Float    @default(0)
+  recentLatencySum   Float    @default(0)
+  recentLatencyCount Float    @default(0)
+  updatedAt          DateTime @default(now()) @updatedAt
 
   User User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -142,7 +154,7 @@ model Friendship {
 }
 
 model Result {
-  id              String   @id @default(uuid())
+  id              String          @id @default(uuid())
   wpm             Float
   rawWpm          Float
   accuracy        Float
@@ -156,34 +168,34 @@ model Result {
   keyDuration     Float[]
   duration        Float
   /// 0–100, steadiness of per-second speed.
-  consistency     Float    @default(0)
+  consistency     Float           @default(0)
   /// Fastest single word, WPM.
-  burst           Float    @default(0)
+  burst           Float           @default(0)
   /// { correct, incorrect, corrected, keystrokes }
   charStats       Json?
   /// One value per second of the test.
-  wpmSeries       Float[]  @default([])
-  rawSeries       Float[]  @default([])
-  errorSeries     Int[]    @default([])
+  wpmSeries       Float[]         @default([])
+  rawSeries       Float[]         @default([])
+  errorSeries     Int[]           @default([])
   /// key → [attempts, misses, latencySum, latencyCount]
   keyStats        Json?
   /// bigram → [attempts, misses, latencySum, latencyCount]
   bigramStats     Json?
   /// free | adaptive | drill | lesson | text. Only free and adaptive tests count
   /// toward personal bests and the leaderboard.
-  kind            String   @default("free")
-  attemptId       String?  @unique
+  kind            String          @default("free")
+  attemptId       String?         @unique
   /// Shared by its owner: anyone with /result/:id can see it.
-  shared          Boolean  @default(false)
+  shared          Boolean         @default(false)
   /// kind = daily: the day's challenge this run was for.
   dailyId         String?
   Daily           DailyChallenge? @relation(fields: [dailyId], references: [id], onDelete: SetNull)
   /// Passed the consistency checks but typed like a script (see
   /// result-plausibility.ts): kept for its owner, never ranked.
-  flagged         Boolean  @default(false)
+  flagged         Boolean         @default(false)
   flagReason      String?
   userId          String
-  createdAt       DateTime @default(now())
+  createdAt       DateTime        @default(now())
 
   User User @relation(fields: [userId], references: [id], onDelete: Cascade)
 

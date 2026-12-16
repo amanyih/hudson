@@ -384,6 +384,7 @@ export class ResultService {
         result.keyStats as StatMap | null,
         result.bigramStats as StatMap | null,
         -1,
+        result.createdAt,
       );
       await this.progress.refreshWithin(tx, userId);
     });
