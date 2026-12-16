@@ -22,6 +22,7 @@ import { JwtGuard } from './auth/guard/jwt.guard';
 import { NotificationModule } from './notification/notification.module';
 import { ProgressModule } from './progress/progress.module';
 import { DailyModule } from './daily/daily.module';
+import { ReminderModule } from './reminder/reminder.module';
 import { StatsModule } from './stats/stats.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { FriendModule } from './friend/friend.module';
@@ -60,6 +61,7 @@ import { HealthModule } from './health/health.module';
     ConfigurationModule,
     RaceModule,
     DailyModule,
+    ReminderModule,
     NotificationModule,
     FriendModule,
     FeedbackModule,

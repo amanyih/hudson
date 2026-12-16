@@ -32,6 +32,9 @@ model User {
   tourDoneAt        DateTime?
   /// Two-factor sign-in is on (mirrored from Better Auth via the JWT).
   twoFactor         Boolean  @default(false)
+  /// The day (YYYY-MM-DD, UTC) they were last reminded their daily streak
+  /// was about to end, so it happens at most once a day.
+  streakRemindedOn  String?
 
   Result          Result[]
   UserData        UserData?
@@ -352,7 +355,7 @@ model Notification {
   type        NotificationType @default(INFO)
   /// What it's about, for its icon: race_invite, race_rematch, race_won,
   /// race_podium, race_finished, race_dnf, friend_request, friend_accepted,
-  /// badge_<type>, level_up, info.
+  /// badge_<type>, level_up, daily_reminder, info.
   kind        String           @default("info")
   targetUrl   String?
   readAt      DateTime?

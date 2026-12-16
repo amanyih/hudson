@@ -67,6 +67,43 @@ class EnvironmentVariables {
   /** The commit the image was built from; tags telemetry and errors. */
   @IsOptional()
   GIT_SHA?: string;
+
+  /** The site's public URL, for links in emails and notifications. */
+  @IsOptional()
+  @IsUrl({ require_tld: false, protocols: ['https', 'http'] })
+  SITE_URL?: string;
+
+  /** Email goes out through this SMTP server; without it, mail is logged. */
+  @IsOptional()
+  SMTP_HOST?: string;
+
+  @IsOptional()
+  @Transform(({ value }) => Number(value), { toClassOnly: true })
+  @IsNumber()
+  @Min(1)
+  @Max(65535)
+  SMTP_PORT?: number;
+
+  @IsOptional()
+  @IsIn(['true', 'false'])
+  SMTP_SECURE?: string;
+
+  @IsOptional()
+  SMTP_USER?: string;
+
+  @IsOptional()
+  SMTP_PASSWORD?: string;
+
+  @IsOptional()
+  SMTP_FROM?: string;
+
+  /** Hour (UTC) the daily streak reminders go out; default 18. */
+  @IsOptional()
+  @Transform(({ value }) => Number(value), { toClassOnly: true })
+  @IsNumber()
+  @Min(0)
+  @Max(23)
+  STREAK_REMINDER_HOUR?: number;
 }
 
 export function validate(config: Record<string, unknown>) {

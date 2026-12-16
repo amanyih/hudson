@@ -23,6 +23,7 @@ const createUserSelect = (): UserFields => {
     allowGhost: true,
     tourDoneAt: true,
     twoFactor: true,
+    streakRemindedOn: false,
   };
   return userFields;
 };
