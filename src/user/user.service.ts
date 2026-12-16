@@ -138,6 +138,9 @@ export class UserService {
         KeyStats: true,
         BigramStats: true,
         LessonProgress: true,
+        ExtensionResults: { orderBy: { typedAt: 'asc' } },
+        ExtensionLinks: { select: { createdAt: true, lastUsedAt: true } },
+        GrandPrixSignups: { select: { date: true, notifiedAt: true } },
         Notification: { orderBy: { createdAt: 'asc' } },
         FriendRequestsSent: {
           select: {

@@ -55,6 +55,8 @@ model User {
   FriendRequestsReceived Friendship[]         @relation("FriendAddressee")
   DailyPlays             DailyPlay[]
   GrandPrixSignups       GrandPrixSignup[]
+  ExtensionLinks         ExtensionLink[]
+  ExtensionResults       ExtensionResult[]
   Feedback               Feedback[]
 }
 
@@ -220,6 +222,44 @@ model DailyPlay {
   User User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([userId, date])
+}
+
+/// A browser with the Keys extension, linked to this account. The token is
+/// shown once; only its SHA-256 is kept.
+model ExtensionLink {
+  id         String    @id @default(uuid())
+  userId     String
+  tokenHash  String    @unique
+  createdAt  DateTime  @default(now())
+  lastUsedAt DateTime?
+
+  User User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/// A test typed in the extension. Unranked: it feeds key stats (Smart
+/// practice) and nothing else: no bests, history or leaderboards.
+model ExtensionResult {
+  userId     String
+  /// The extension's own id for it, so a resend is a no-op.
+  clientId   String
+  typedAt    DateTime
+  /// "page" (text on a website) or "test" (the popup).
+  source     String
+  label      String?
+  language   String
+  wpm        Float
+  rawWpm     Float
+  accuracy   Float
+  durationMs Int
+  chars      Int
+  mistakes   Int
+  createdAt  DateTime @default(now())
+
+  User User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, clientId])
 }
 
 /// Someone asked to be told when a day's Grand Prix lobby opens.

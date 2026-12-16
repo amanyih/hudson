@@ -68,6 +68,41 @@ describe('GET /api/user/me/export', () => {
     );
   });
 
+  it('includes extension results and linked browsers, but never their tokens', async () => {
+    const user = await createUser(app());
+    const token = (
+      await app().http().post('/api/extension/links').set(user.auth).expect(201)
+    ).body.data.token;
+    await app()
+      .http()
+      .post('/api/extension/results')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        results: [
+          {
+            id: 'export-1',
+            at: new Date().toISOString(),
+            source: 'page',
+            wpm: 70,
+            rawWpm: 72,
+            accuracy: 98,
+            durationMs: 30_000,
+            chars: 180,
+            mistakes: 3,
+          },
+        ],
+      })
+      .expect(200);
+    const data = await exportOf(user);
+    expect(data.ExtensionResults).toEqual([
+      expect.objectContaining({ clientId: 'export-1', wpm: 70 }),
+    ]);
+    expect(data.ExtensionLinks).toEqual([
+      { createdAt: expect.any(String), lastUsedAt: expect.any(String) },
+    ]);
+    expect(JSON.stringify(data)).not.toContain('tokenHash');
+  });
+
   it("never includes secrets or other people's chat", async () => {
     const user = await createUser(app());
     const other = await createUser(app());
