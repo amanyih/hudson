@@ -9,7 +9,7 @@ export const NOTIFICATION_GROUPS = {
   race_results: ['race_won', 'race_podium', 'race_finished', 'race_dnf'],
   friends: ['friend_request', 'friend_accepted'],
   progress: ['level_up', 'badge_*'],
-  reminders: ['daily_reminder'],
+  reminders: ['daily_reminder', 'grand_prix'],
 } as const;
 
 export type NotificationGroup = keyof typeof NOTIFICATION_GROUPS;

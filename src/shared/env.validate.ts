@@ -104,6 +104,14 @@ class EnvironmentVariables {
   @Min(0)
   @Max(23)
   STREAK_REMINDER_HOUR?: number;
+
+  /** Hour (UTC) the daily Grand Prix starts; default 19. */
+  @IsOptional()
+  @Transform(({ value }) => Number(value), { toClassOnly: true })
+  @IsNumber()
+  @Min(0)
+  @Max(23)
+  GRAND_PRIX_HOUR?: number;
 }
 
 export function validate(config: Record<string, unknown>) {

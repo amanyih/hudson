@@ -54,6 +54,7 @@ model User {
   FriendRequestsSent     Friendship[] @relation("FriendRequester")
   FriendRequestsReceived Friendship[] @relation("FriendAddressee")
   DailyPlays             DailyPlay[]
+  GrandPrixSignups       GrandPrixSignup[]
   Feedback               Feedback[]
 }
 
@@ -209,6 +210,19 @@ model DailyPlay {
   @@id([userId, date])
 }
 
+/// Someone asked to be told when a day's Grand Prix lobby opens.
+model GrandPrixSignup {
+  /// YYYY-MM-DD (UTC) of the Grand Prix.
+  date       String
+  userId     String
+  notifiedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  User User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([date, userId])
+}
+
 /// The same text for everyone, one per day (UTC) and language. Each typist's
 /// first attempt is ranked; later ones are practice.
 model DailyChallenge {
@@ -302,6 +316,9 @@ model Race {
   /// Made by Quick race matchmaking: starts by itself at quickStartAt.
   quick          Boolean    @default(false)
   quickStartAt   DateTime?
+  /// The daily Grand Prix for this UTC day (YYYY-MM-DD); starts by itself
+  /// at quickStartAt and is never handed out by quick-race matchmaking.
+  grandPrixDate  String?    @unique
   /// Recorded runs filling a quick race (see ghosts.ts). Never racers.
   ghosts         Json?
   /// Names racers chose for this race only: { userId: name }. Their

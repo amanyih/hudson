@@ -153,6 +153,8 @@ export type RaceState = {
   /** Made by Quick race: starts by itself at quickStartAt. */
   quick: boolean;
   quickStartAt: string | null;
+  /** The daily Grand Prix (YYYY-MM-DD), null for other races. */
+  grandPrix: string | null;
   createdAt: string;
 };
 
@@ -626,6 +628,9 @@ export class RaceService
     dto: UpdateRaceDto,
   ): Promise<RaceState> {
     const race = await this.findRace(raceId);
+    if (race.grandPrixDate) {
+      throw new ForbiddenException('The Grand Prix runs itself');
+    }
     if (race.userId !== userId) {
       throw new ForbiddenException('Only the host can change the race');
     }
@@ -741,6 +746,9 @@ export class RaceService
   /** Host cancels a race that hasn't started. */
   async cancel(raceId: string, userId: string): Promise<RaceState> {
     const race = await this.findRace(raceId);
+    if (race.grandPrixDate) {
+      throw new ForbiddenException('The Grand Prix runs itself');
+    }
     if (race.userId !== userId) {
       throw new ForbiddenException('Only the host can cancel this race');
     }
@@ -800,6 +808,7 @@ export class RaceService
   private async hurryQuick(race: Race): Promise<Race> {
     if (
       !race.quick ||
+      race.grandPrixDate ||
       race.status !== RaceStatus.WAITING ||
       race.participants.length < 2 ||
       !race.quickStartAt
@@ -836,6 +845,7 @@ export class RaceService
         const open = await tx.race.findMany({
           where: {
             quick: true,
+            grandPrixDate: null,
             status: RaceStatus.WAITING,
             language,
             quickStartAt: { gt: new Date(Date.now() + lastCall) },
@@ -898,6 +908,65 @@ export class RaceService
     this.events.emit('state', race.id);
     if (race.userId !== userId) void this.noteArrival(race.id, userId);
     return this.buildState(ready);
+  }
+
+  /**
+   * Joins the day's Grand Prix lobby, opening it (as its nominal host) if
+   * you're the first. It starts by itself at `startsAt`, like a quick race:
+   * ghosts fill a thin grid and nobody controls it.
+   */
+  async joinGrandPrix(
+    userId: string,
+    slot: { date: string; startsAt: Date; name: string },
+  ): Promise<RaceState> {
+    const template = RACE_TEMPLATES.classic;
+    const existing = await this.prisma.race.findUnique({
+      where: { grandPrixDate: slot.date },
+    });
+    if (existing) return this.join(existing.id, userId);
+    try {
+      const race = await this.prisma.race.create({
+        data: {
+          name: slot.name,
+          subMode: template.subMode,
+          hasNumbers: template.hasNumbers,
+          hasPunctuation: template.hasPunctuation,
+          winRule: template.winRule as WinRule,
+          minAccuracy: template.minAccuracy,
+          template: 'classic',
+          language: 'english',
+          isPublic: true,
+          quick: true,
+          quickStartAt: slot.startsAt,
+          grandPrixDate: slot.date,
+          text: this.text.generate({
+            words: template.subMode,
+            language: 'english' as Language,
+            punctuation: template.hasPunctuation,
+            numbers: template.hasNumbers,
+          }),
+          startTime: new Date(),
+          participants: [userId],
+          invitedUsers: [],
+          userId,
+        },
+      });
+      this.schedule(race);
+      this.events.emit('state', race.id);
+      return this.buildState(race);
+    } catch (error) {
+      // Someone else opened it at the same moment: join theirs.
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        const race = await this.prisma.race.findUniqueOrThrow({
+          where: { grandPrixDate: slot.date },
+        });
+        return this.join(race.id, userId);
+      }
+      throw error;
+    }
   }
 
   /**
@@ -1075,6 +1144,9 @@ export class RaceService
 
   async start(raceId: string, userId: string): Promise<RaceState> {
     const race = await this.findRace(raceId);
+    if (race.grandPrixDate) {
+      throw new ForbiddenException('The Grand Prix runs itself');
+    }
     if (race.userId !== userId) {
       throw new ForbiddenException('Only the host can start this race');
     }
@@ -1545,6 +1617,9 @@ export class RaceService
    */
   async rematch(raceId: string, userId: string): Promise<RaceState> {
     const race = await this.findRace(raceId);
+    if (race.grandPrixDate) {
+      throw new ForbiddenException('The Grand Prix runs itself');
+    }
     if (race.userId !== userId) {
       throw new ForbiddenException('Only the host can start a rematch');
     }
@@ -2027,6 +2102,7 @@ export class RaceService
       rematchId: race.rematchId,
       quick: race.quick,
       quickStartAt: race.quickStartAt?.toISOString() ?? null,
+      grandPrix: race.grandPrixDate,
       createdAt: race.createdAt.toISOString(),
     };
   }
