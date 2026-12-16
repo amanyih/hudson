@@ -24,6 +24,9 @@ const createUserSelect = (): UserFields => {
     tourDoneAt: true,
     twoFactor: true,
     streakRemindedOn: false,
+    raceRating: true,
+    ratedRaces: true,
+    peakRating: true,
   };
   return userFields;
 };

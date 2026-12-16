@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { setUpApp } from '../../support/app';
 import { createUser } from '../../factories/user';
 import { saveResult, saveResults } from '../../factories/result';
+import { periodEnd, periodStart } from '../../../src/result/period';
 
 const TIME_30 = { mode: 'TIME', submode: 30, language: 'english' };
 
@@ -168,6 +169,66 @@ describe('Leaderboard', () => {
     it('is empty when nobody has typed the test', async () => {
       expect(await board()).toEqual([]);
     });
+
+    describe('by period', () => {
+      /** Moves a typist's results back in time (they were saved now). */
+      const backdate = (userId: string, at: Date) =>
+        app().prisma.result.updateMany({
+          where: { userId },
+          data: { createdAt: at },
+        });
+      const now = new Date();
+      const monday = periodStart('week', now);
+      const firstOfMonth = periodStart('month', now);
+
+      it('this week counts only results since Monday (UTC)', async () => {
+        const recent = await createUser(app(), { name: 'Recent' });
+        const old = await createUser(app(), { name: 'Old' });
+        await saveResult(app(), recent, { wpm: 60 });
+        await saveResult(app(), old, { wpm: 90 });
+        await backdate(old.id, new Date(monday.getTime() - 60_000));
+
+        expect(await speeds({ ...TIME_30, period: 'week' })).toEqual([60]);
+        expect(await speeds({ ...TIME_30, period: 'all' })).toEqual([90, 60]);
+      });
+
+      it('this month counts only results since the first (UTC)', async () => {
+        const lastMonth = await createUser(app());
+        await saveResult(app(), lastMonth, { wpm: 90 });
+        await backdate(lastMonth.id, new Date(firstOfMonth.getTime() - 60_000));
+        const thisMonth = await createUser(app());
+        await saveResult(app(), thisMonth, { wpm: 50 });
+        expect(await speeds({ ...TIME_30, period: 'month' })).toEqual([50]);
+      });
+
+      it('ranks your best within the period, and says when it starts over', async () => {
+        const me = await createUser(app());
+        await saveResult(app(), me, { wpm: 99 });
+        await backdate(me.id, new Date(monday.getTime() - 60_000));
+        await saveResult(app(), me, { wpm: 55 });
+
+        const res = await app()
+          .http()
+          .get('/api/result/leaderboard/summary')
+          .query({ ...TIME_30, period: 'week' })
+          .set(me.auth)
+          .expect(200);
+        expect(res.body.data).toMatchObject({
+          typists: 1,
+          top: 55,
+          me: { rank: 1, wpm: 55 },
+          endsAt: periodEnd('week', now).toISOString(),
+        });
+      });
+
+      it('rejects an unknown period', async () => {
+        await app()
+          .http()
+          .get('/api/result/leaderboard')
+          .query({ ...TIME_30, period: 'year' })
+          .expect(400);
+      });
+    });
   });
 
   describe('GET /api/result/leaderboard/summary', () => {
@@ -191,6 +252,7 @@ describe('Leaderboard', () => {
         median: 50,
         top: 90,
         me: null,
+        endsAt: null,
       });
     });
 
@@ -221,6 +283,7 @@ describe('Leaderboard', () => {
         median: null,
         top: null,
         me: null,
+        endsAt: null,
       });
     });
 

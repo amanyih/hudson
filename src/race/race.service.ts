@@ -48,6 +48,7 @@ import {
 import { randomUUID } from 'node:crypto';
 import { rankedResult, publicTypist } from '../result/ranked';
 import { GrowthService, NEW_RACER_MS } from '../growth/growth.service';
+import { isProvisional, ratingChanges, START_RATING } from './rating';
 import { RACE_TEMPLATES } from './race-templates';
 import { RaceTextService } from './race-text.service';
 import { errorReporter } from '../telemetry/errors';
@@ -68,6 +69,9 @@ export const QUICK_RACE_SIZE = 3;
 /** How often ghosts' positions go out while a race runs. */
 const GHOST_TICK_MS = 200;
 
+/** Quick races prefer lobbies averaging within this of your rating. */
+const MATCH_BAND = 250;
+
 /** Finishes arriving slightly after the deadline (network latency) count. */
 const DEADLINE_GRACE_MS = 2_000;
 
@@ -84,6 +88,9 @@ type Profile = {
   wins: number;
   /** A guest (no account): no public profile to link to. */
   guest: boolean;
+  /** Race rating (null for guests and ghosts); provisional while settling. */
+  rating: number | null;
+  provisional?: boolean;
   /** A replay of someone's real run, not a live racer (see ghosts.ts). */
   ghost?: boolean;
   /** Set when they picked a name for this race: their profile name. */
@@ -114,6 +121,9 @@ export type RaceResultState = {
   isWinner: boolean;
   score: number;
   mistakes: number;
+  /** Race rating after this race and the change (null: not rated). */
+  rating: number | null;
+  ratingChange: number | null;
 };
 
 export type RaceState = {
@@ -834,9 +844,11 @@ export class RaceService
         });
         const mine = open.find(r => r.participants.includes(userId));
         if (mine) return { race: mine, created: false };
-        const best = open
-          .filter(r => r.participants.length < MAX_RACERS)
-          .sort((a, b) => b.participants.length - a.participants.length)[0];
+        const best = await this.matchLobby(
+          tx,
+          userId,
+          open.filter(r => r.participants.length < MAX_RACERS),
+        );
         if (best) {
           const race = await tx.race.update({
             where: { id: best.id },
@@ -886,6 +898,40 @@ export class RaceService
     this.events.emit('state', race.id);
     if (race.userId !== userId) void this.noteArrival(race.id, userId);
     return this.buildState(ready);
+  }
+
+  /**
+   * Matchmaking: the fullest lobby whose racers average within MATCH_BAND of
+   * your rating, else the fullest of all (a race now beats a perfect match
+   * later). Guests count as a new racer's rating.
+   */
+  private async matchLobby(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    lobbies: Race[],
+  ): Promise<Race | undefined> {
+    if (lobbies.length <= 1) return lobbies[0];
+    const ids = [...new Set([userId, ...lobbies.flatMap(r => r.participants)])];
+    const users = await tx.user.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, raceRating: true, isGuest: true },
+    });
+    const ratingOf = new Map(
+      users.map(u => [u.id, u.isGuest ? START_RATING : u.raceRating]),
+    );
+    const mine = ratingOf.get(userId) ?? START_RATING;
+    const distance = (race: Race) => {
+      const ratings = race.participants.map(
+        id => ratingOf.get(id) ?? START_RATING,
+      );
+      const avg = ratings.reduce((a, b) => a + b, 0) / (ratings.length || 1);
+      return Math.abs(avg - mine);
+    };
+    const byFit = (a: Race, b: Race) =>
+      b.participants.length - a.participants.length ||
+      distance(a) - distance(b);
+    const close = lobbies.filter(r => distance(r) <= MATCH_BAND);
+    return [...(close.length ? close : lobbies)].sort(byFit)[0];
   }
 
   /**
@@ -1395,6 +1441,47 @@ export class RaceService
       }
 
       const total = race.participants.length + ghosts.length;
+      // Rating: every account racer against every other (never ghosts or
+      // guests). DNFs rank below finishers, as in the standings.
+      const rated = await tx.user.findMany({
+        where: { id: { in: race.participants }, isGuest: false },
+        select: {
+          id: true,
+          raceRating: true,
+          ratedRaces: true,
+          peakRating: true,
+        },
+      });
+      const changes = ratingChanges(
+        rated.map(u => ({
+          id: u.id,
+          rating: u.raceRating,
+          races: u.ratedRaces,
+          rank: rankOf.get(u.id) ?? total,
+        })),
+      );
+      const ratingNote = new Map<string, string>();
+      for (const u of rated) {
+        const change = changes.get(u.id);
+        if (change === undefined) continue;
+        const after = u.raceRating + change;
+        await tx.user.update({
+          where: { id: u.id },
+          data: {
+            raceRating: after,
+            ratedRaces: { increment: 1 },
+            peakRating: Math.max(u.peakRating, after),
+          },
+        });
+        await tx.raceResult.updateMany({
+          where: { raceId, userId: u.id },
+          data: { ratingBefore: u.raceRating, ratingChange: change },
+        });
+        ratingNote.set(
+          u.id,
+          ` Rating ${after} (${change >= 0 ? '+' : ''}${change}).`,
+        );
+      }
       const ordered = [...finishers.map(r => r.userId), ...dnf.map(r => r.id)];
       await tx.notification.createMany({
         data: ordered.map(userId => {
@@ -1407,9 +1494,11 @@ export class RaceService
               : index === 0 && contested
                 ? `You won "${race.name}"!`
                 : `You finished ${ordinal(index + 1)} of ${total}`,
-            description: finished
-              ? `"${race.name}" is over. See the full standings.`
-              : `"${race.name}" ended before you crossed the line.`,
+            description:
+              (finished
+                ? `"${race.name}" is over. See the full standings.`
+                : `"${race.name}" ended before you crossed the line.`) +
+              (ratingNote.get(userId) ?? ''),
             type:
               index === 0 && contested
                 ? NotificationType.SUCCESS
@@ -1737,6 +1826,8 @@ export class RaceService
           id: true,
           username: true,
           isGuest: true,
+          raceRating: true,
+          ratedRaces: true,
           UserData: {
             select: {
               displayName: true,
@@ -1776,6 +1867,10 @@ export class RaceService
         races: tally.get(id)?.races ?? 0,
         wins: tally.get(id)?.wins ?? 0,
         guest: row?.isGuest ?? false,
+        rating: row && !row.isGuest ? row.raceRating : null,
+        ...(row && !row.isGuest && isProvisional(row.ratedRaces)
+          ? { provisional: true }
+          : {}),
       });
     }
     return map;
@@ -1874,6 +1969,7 @@ export class RaceService
               races: 0,
               wins: 0,
               guest: false,
+              rating: null,
               ghost: true,
               place: place.get(g.id) ?? null,
               position,
@@ -1900,6 +1996,11 @@ export class RaceService
           isWinner: r.isWinner,
           score: r.score,
           mistakes: r.mistakes,
+          ratingChange: r.ratingChange,
+          rating:
+            r.ratingBefore === null || r.ratingChange === null
+              ? null
+              : r.ratingBefore + r.ratingChange,
         }))
         .concat(
           ghostsOf(race)
@@ -1918,6 +2019,8 @@ export class RaceService
               isWinner: false,
               score: g.result.score,
               mistakes: 0,
+              ratingChange: null,
+              rating: null,
             })),
         )
         .sort((a, b) => a.rank - b.rank),

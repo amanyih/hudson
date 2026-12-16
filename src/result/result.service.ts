@@ -15,6 +15,7 @@ import { KeyStatsService } from '../stats/key-stats.service';
 import { PaginationDto } from '../shared/types/pagination.dto';
 import { CreateResultDto } from './dto/create-result.dto';
 import { LeaderboardQueryDto } from './dto/leaderboard-query.dto';
+import { periodEnd, periodStart } from './period';
 import { publicTypist, rankedResult } from './ranked';
 import { DailyService } from '../daily/daily.service';
 import { checkPlausibility } from './result-plausibility';
@@ -164,12 +165,29 @@ export class ResultService {
     if (q.numbers !== undefined) {
       filters.push(Prisma.sql`r."numbers" = ${q.numbers}`);
     }
+    if (q.period === 'month' || q.period === 'week') {
+      filters.push(
+        Prisma.sql`r."createdAt" >= ${periodStart(q.period, new Date())}`,
+      );
+    }
     return filters;
   }
 
   /** One board: its filters as a cache key. */
   private boardKey(q: LeaderboardQueryDto) {
-    return [q.mode, q.submode, q.language, q.punctuation, q.numbers].join('|');
+    // The period's start is part of the key, so a new week starts a new board.
+    const start =
+      q.period && q.period !== 'all'
+        ? periodStart(q.period, new Date()).toISOString()
+        : 'all';
+    return [
+      q.mode,
+      q.submode,
+      q.language,
+      q.punctuation,
+      q.numbers,
+      start,
+    ].join('|');
   }
 
   /**
@@ -249,6 +267,11 @@ export class ResultService {
       median: bests.length ? Math.round(median(bests)) : null,
       top: bests[0] ?? null,
       me,
+      // Weekly and monthly boards start over when this passes.
+      endsAt:
+        q.period === 'month' || q.period === 'week'
+          ? periodEnd(q.period, new Date())
+          : null,
     };
   }
 

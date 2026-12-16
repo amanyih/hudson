@@ -35,6 +35,11 @@ model User {
   /// The day (YYYY-MM-DD, UTC) they were last reminded their daily streak
   /// was about to end, so it happens at most once a day.
   streakRemindedOn  String?
+  /// Race rating (see src/race/rating.ts); moves with every rated race.
+  raceRating        Int      @default(1000)
+  /// Rated races so far (provisional below 10, on the board from 5).
+  ratedRaces        Int      @default(0)
+  peakRating        Int      @default(1000)
 
   Result          Result[]
   UserData        UserData?
@@ -329,6 +334,10 @@ model RaceResult {
   timeline       Int[]   @default([])
   rank           Int
   isWinner       Boolean @default(false)
+  /// Race rating before this race and how it moved (null: not rated —
+  /// guests, or fewer than two rated racers).
+  ratingBefore   Int?
+  ratingChange   Int?
 
   race        Race @relation(fields: [raceId], references: [id], onDelete: Cascade)
   participant User @relation(fields: [userId], references: [id], onDelete: Cascade)

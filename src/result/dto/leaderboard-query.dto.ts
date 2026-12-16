@@ -30,6 +30,9 @@ const toBoolean = ({
       : raw;
 };
 
+export const LEADERBOARD_PERIODS = ['all', 'month', 'week'] as const;
+export type LeaderboardPeriod = (typeof LEADERBOARD_PERIODS)[number];
+
 export class LeaderboardQueryDto {
   @IsEnum(MODE)
   mode: MODE = MODE.TIME;
@@ -51,6 +54,11 @@ export class LeaderboardQueryDto {
   @Transform(toBoolean)
   @IsBoolean()
   numbers?: boolean;
+
+  /** All time, or only results from this UTC calendar month or week (from Monday). */
+  @IsOptional()
+  @IsIn(LEADERBOARD_PERIODS)
+  period: LeaderboardPeriod = 'all';
 
   @IsOptional()
   @IsInt()

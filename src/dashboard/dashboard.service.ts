@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { RatingService } from '../race/rating.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { longestStreak } from '../progress/progress.service';
 import { currentStreak } from '../stats/lesson.service';
@@ -36,7 +37,10 @@ const round1 = (v: unknown) => {
  */
 @Injectable()
 export class DashboardService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private ratings: RatingService,
+  ) {}
 
   /** A user id from an id or @username (404 if unknown). */
   async resolve(handle: string) {
@@ -301,6 +305,7 @@ export class DashboardService {
         bestWpm: round1(races.bestWpm),
         bestScore: round1(races.bestScore),
         avgAccuracy: round1(races.avgAccuracy),
+        rating: await this.ratings.mine(userId),
       },
     };
   }
@@ -521,6 +526,7 @@ export class DashboardService {
         accuracy: r.accuracy,
         score: r.score,
         completionTime: r.completionTime,
+        ratingChange: r.ratingChange,
         race: {
           id: race.id,
           name: race.name,
