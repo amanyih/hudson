@@ -284,6 +284,12 @@ describe('Admin insights', () => {
         keyStatHalfLifeDays: 14,
       });
       expect(data.feedback).toEqual({ open: 0, thisWeek: 0 });
+      expect(data.server.node).toMatch(/^v\d+/);
+      expect(data.notifications).toContainEqual({
+        kind: expect.any(String),
+        sent: expect.any(Number),
+        readShare: null,
+      });
     });
 
     it('counts new feedback as open, triaged as not', async () => {
@@ -293,12 +299,6 @@ describe('Admin insights', () => {
         });
       }
       expect((await read('system')).feedback).toEqual({ open: 2, thisWeek: 4 });
-      expect(data.server.node).toMatch(/^v\d+/);
-      expect(data.notifications).toContainEqual({
-        kind: expect.any(String),
-        sent: expect.any(Number),
-        readShare: null,
-      });
     });
   });
 });
