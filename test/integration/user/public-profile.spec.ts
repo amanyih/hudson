@@ -49,6 +49,20 @@ describe('GET /api/user/:handle (public profile)', () => {
     ).toContain('practice_70_wpm');
   });
 
+  it('shows the race rating, as the rating board does', async () => {
+    const user = await createUser(app(), { username: 'quick_racer' });
+    await app().prisma.user.update({
+      where: { id: user.id },
+      data: { raceRating: 1234, ratedRaces: 7, peakRating: 1250 },
+    });
+    const body = (await profile('quick_racer')).body.data;
+    expect(body).toMatchObject({
+      raceRating: 1234,
+      ratedRaces: 7,
+      peakRating: 1250,
+    });
+  });
+
   it('never reveals the email or private account settings', async () => {
     await createUser(app(), {
       email: 'secret@example.test',

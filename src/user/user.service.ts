@@ -227,6 +227,10 @@ export class UserService {
         username: true,
         verified: true,
         createdAt: true,
+        // Race rating is public: it is on the rating board once placed.
+        raceRating: true,
+        ratedRaces: true,
+        peakRating: true,
         UserData: {
           select: {
             displayName: true,
