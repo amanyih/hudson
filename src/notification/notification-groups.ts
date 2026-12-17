@@ -6,7 +6,14 @@ import { Prisma } from '@prisma/client';
  */
 export const NOTIFICATION_GROUPS = {
   invites: ['race_invite', 'race_rematch'],
-  race_results: ['race_won', 'race_podium', 'race_finished', 'race_dnf'],
+  race_results: [
+    'race_won',
+    'race_podium',
+    'race_finished',
+    'race_dnf',
+    'rating_placed',
+    'rating_peak',
+  ],
   friends: ['friend_request', 'friend_accepted'],
   progress: ['level_up', 'badge_*'],
   reminders: ['daily_reminder', 'grand_prix'],

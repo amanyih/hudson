@@ -90,6 +90,70 @@ describe('Race rating', () => {
       expect(note.description).toContain('Rating 1016 (+16).');
     });
 
+    it('the fifth race places you on the board, and says so', async () => {
+      const { host, guest, race, hostSocket, guestSocket } =
+        await createLobby(app());
+      await rate(host, 1040, 4);
+      await rate(guest, 1000, 20);
+      const final = await runRace([hostSocket, guestSocket], race.id, [
+        hostSocket,
+        guestSocket,
+      ]);
+      const mine = final.results.find(r => r.userId === host.id)!;
+      expect(mine).toMatchObject({ ratedRaces: 5, newPeak: false });
+      const moments = (await notificationsOf(app(), host)).filter(n =>
+        n.kind.startsWith('rating_'),
+      );
+      expect(moments).toEqual([
+        expect.objectContaining({
+          kind: 'rating_placed',
+          title: `You're rated: ${mine.rating}`,
+          targetUrl: '/leaderboard?board=races',
+        }),
+      ]);
+      // Placed racers who lose get no rating news.
+      expect(
+        (await notificationsOf(app(), guest)).filter(n =>
+          n.kind.startsWith('rating_'),
+        ),
+      ).toEqual([]);
+    });
+
+    it('a new best rating (once placed) is news; a provisional one is not', async () => {
+      const { host, guest, race, hostSocket, guestSocket } =
+        await createLobby(app());
+      await rate(host, 1200, 12);
+      await rate(guest, 1000, 2);
+      const final = await runRace([hostSocket, guestSocket], race.id, [
+        hostSocket,
+        guestSocket,
+      ]);
+      const byId = new Map(final.results.map(r => [r.userId, r]));
+      expect(byId.get(host.id)).toMatchObject({
+        ratedRaces: 13,
+        newPeak: true,
+      });
+      expect(byId.get(guest.id)).toMatchObject({
+        ratedRaces: 3,
+        newPeak: false,
+      });
+      const [peak] = (await notificationsOf(app(), host)).filter(
+        n => n.kind === 'rating_peak',
+      );
+      expect(peak.title).toBe(`New best rating: ${byId.get(host.id)!.rating}`);
+      expect(peak.description).toBe(
+        'Up from 1200. See where you stand on the board.',
+      );
+    });
+
+    it('rating news can be muted with race results', async () => {
+      const { NOTIFICATION_GROUPS } =
+        await import('../../../src/notification/notification-groups');
+      expect(NOTIFICATION_GROUPS.race_results).toEqual(
+        expect.arrayContaining(['rating_placed', 'rating_peak']),
+      );
+    });
+
     it('beating a much stronger racer earns far more than the usual', async () => {
       const { host, guest, race, hostSocket, guestSocket } =
         await createLobby(app());

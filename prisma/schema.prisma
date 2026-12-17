@@ -407,6 +407,10 @@ model RaceResult {
   /// guests, or fewer than two rated racers).
   ratingBefore   Int?
   ratingChange   Int?
+  /// The racer's rated races after this one (5 = just placed on the board).
+  ratedRaces     Int?
+  /// This race set the racer's best rating (only once placed).
+  newPeak        Boolean @default(false)
 
   race        Race @relation(fields: [raceId], references: [id], onDelete: Cascade)
   participant User @relation(fields: [userId], references: [id], onDelete: Cascade)

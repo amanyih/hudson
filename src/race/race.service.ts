@@ -48,7 +48,12 @@ import {
 import { randomUUID } from 'node:crypto';
 import { rankedResult, publicTypist } from '../result/ranked';
 import { GrowthService, NEW_RACER_MS } from '../growth/growth.service';
-import { isProvisional, ratingChanges, START_RATING } from './rating';
+import {
+  isProvisional,
+  PLACEMENT_RACES,
+  ratingChanges,
+  START_RATING,
+} from './rating';
 import { RACE_TEMPLATES } from './race-templates';
 import { RaceTextService } from './race-text.service';
 import { errorReporter } from '../telemetry/errors';
@@ -124,6 +129,10 @@ export type RaceResultState = {
   /** Race rating after this race and the change (null: not rated). */
   rating: number | null;
   ratingChange: number | null;
+  /** Rated races after this one (null: not rated); 5 means just placed. */
+  ratedRaces: number | null;
+  /** This race set the racer's best rating. */
+  newPeak: boolean;
 };
 
 export type RaceState = {
@@ -1533,10 +1542,35 @@ export class RaceService
         })),
       );
       const ratingNote = new Map<string, string>();
+      const moments: {
+        userId: string;
+        kind: 'rating_placed' | 'rating_peak';
+        title: string;
+        description: string;
+      }[] = [];
       for (const u of rated) {
         const change = changes.get(u.id);
         if (change === undefined) continue;
         const after = u.raceRating + change;
+        const races = u.ratedRaces + 1;
+        // A best only counts once placed; the placement race is its own news.
+        const newPeak = races > PLACEMENT_RACES && after > u.peakRating;
+        if (races === PLACEMENT_RACES) {
+          moments.push({
+            userId: u.id,
+            kind: 'rating_placed',
+            title: `You're rated: ${after}`,
+            description:
+              'Five races in, you are on the race rating board. See where you stand.',
+          });
+        } else if (newPeak) {
+          moments.push({
+            userId: u.id,
+            kind: 'rating_peak',
+            title: `New best rating: ${after}`,
+            description: `Up from ${u.peakRating}. See where you stand on the board.`,
+          });
+        }
         await tx.user.update({
           where: { id: u.id },
           data: {
@@ -1547,7 +1581,12 @@ export class RaceService
         });
         await tx.raceResult.updateMany({
           where: { raceId, userId: u.id },
-          data: { ratingBefore: u.raceRating, ratingChange: change },
+          data: {
+            ratingBefore: u.raceRating,
+            ratingChange: change,
+            ratedRaces: races,
+            newPeak,
+          },
         });
         ratingNote.set(
           u.id,
@@ -1586,6 +1625,15 @@ export class RaceService
           };
         }),
       });
+      if (moments.length) {
+        await tx.notification.createMany({
+          data: moments.map(m => ({
+            ...m,
+            type: NotificationType.SUCCESS,
+            targetUrl: '/leaderboard?board=races',
+          })),
+        });
+      }
       return true;
     });
 
@@ -2076,6 +2124,8 @@ export class RaceService
             r.ratingBefore === null || r.ratingChange === null
               ? null
               : r.ratingBefore + r.ratingChange,
+          ratedRaces: r.ratedRaces,
+          newPeak: r.newPeak,
         }))
         .concat(
           ghostsOf(race)
@@ -2096,6 +2146,8 @@ export class RaceService
               mistakes: 0,
               ratingChange: null,
               rating: null,
+              ratedRaces: null,
+              newPeak: false,
             })),
         )
         .sort((a, b) => a.rank - b.rank),
