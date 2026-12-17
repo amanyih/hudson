@@ -25,6 +25,7 @@ import { DailyModule } from './daily/daily.module';
 import { ReminderModule } from './reminder/reminder.module';
 import { GrandPrixModule } from './grand-prix/grand-prix.module';
 import { ExtensionModule } from './extension/extension.module';
+import { AdminModule } from './admin/admin.module';
 import { StatsModule } from './stats/stats.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { FriendModule } from './friend/friend.module';
@@ -66,6 +67,7 @@ import { HealthModule } from './health/health.module';
     ReminderModule,
     GrandPrixModule,
     ExtensionModule,
+    AdminModule,
     NotificationModule,
     FriendModule,
     FeedbackModule,
