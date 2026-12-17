@@ -284,6 +284,15 @@ describe('Admin insights', () => {
         keyStatHalfLifeDays: 14,
       });
       expect(data.feedback).toEqual({ open: 0, thisWeek: 0 });
+    });
+
+    it('counts new feedback as open, triaged as not', async () => {
+      for (const status of ['new', 'new', 'seen', 'done']) {
+        await app().prisma.feedback.create({
+          data: { kind: 'bug', message: 'Something broke here', status },
+        });
+      }
+      expect((await read('system')).feedback).toEqual({ open: 2, thisWeek: 4 });
       expect(data.server.node).toMatch(/^v\d+/);
       expect(data.notifications).toContainEqual({
         kind: expect.any(String),

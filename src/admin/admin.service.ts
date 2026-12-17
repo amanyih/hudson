@@ -495,7 +495,7 @@ export class AdminService {
       const [feedback] = await this.prisma.$queryRaw<
         { open: bigint; week: bigint }[]
       >`
-        SELECT count(*) FILTER (WHERE status = 'open') AS open,
+        SELECT count(*) FILTER (WHERE status = 'new') AS open,
                count(*) FILTER (WHERE "createdAt" >= ${weekAgo}) AS week
         FROM "Feedback"`;
       const [extension] = await this.prisma.$queryRaw<
