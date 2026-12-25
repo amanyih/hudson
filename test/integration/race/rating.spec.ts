@@ -128,7 +128,9 @@ describe('Race rating', () => {
         hostSocket,
         guestSocket,
       ]);
-      const byId = new Map(final.results.map(r => [r.userId, r]));
+      const byId = new Map<string, { rating: number }>(
+        final.results.map(r => [r.userId, r]),
+      );
       expect(byId.get(host.id)).toMatchObject({
         ratedRaces: 13,
         newPeak: true,
